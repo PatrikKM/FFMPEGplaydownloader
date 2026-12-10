@@ -276,6 +276,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(statusBanner = message) }
     }
 
+    private fun showTransientBanner(message: String, durationMs: Long = 3_500L) {
+        autoBannerJob?.cancel()
+        _uiState.update { it.copy(statusBanner = message) }
+        autoBannerJob = viewModelScope.launch {
+            delay(durationMs)
+            _uiState.update { state ->
+                if (state.statusBanner == message) state.copy(statusBanner = null) else state
+            }
+        }
+    }
+
     private fun showAutoRecoveredBanner(message: String) {
         autoBannerJob?.cancel()
         _uiState.update {
@@ -450,6 +461,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query, pendingVoiceAutoPlay = false) }
+    }
+
+    fun clearSearchField() {
+        searchJob?.cancel()
+        searchJob = null
+        _uiState.update {
+            it.copy(
+                searchQuery = "",
+                lastSearchQuery = "",
+                searchResults = emptyList(),
+                activeSearchPlan = null,
+                searchError = null,
+                isSearching = false,
+                isLoadingMore = false,
+                canLoadMore = false,
+                resultPlatformFilter = ResultPlatformFilter.ALL,
+                pendingVoiceAutoPlay = false
+            )
+        }
     }
 
     fun updateSearchSourceFilter(filter: SearchSourceFilter) {
@@ -1234,6 +1264,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearHistory() {
         persistenceRepo.saveHistory(emptyList())
         _uiState.update { it.copy(history = emptyList()) }
+        showTransientBanner("Historie přehrávání byla vymazána.")
     }
 
     // --- Share & Cast Modal ---

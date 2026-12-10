@@ -3,14 +3,14 @@ package com.ffmpegplaydownloader.app.ui.components
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -20,17 +20,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -96,12 +105,14 @@ fun PlayerSection(
     onOpenShare: () -> Unit,
     onOpenDownload: () -> Unit,
     onToggleFullscreen: () -> Unit,
+    onCollapse: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val current = state.currentMedia
+    val current = state.currentMedia ?: return
     val colors = AppTheme.colors
     var isDraggingSlider by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
+    val isAudioStage = state.streamMode == StreamMode.AUDIO_ONLY && !current.isLocal
 
     Column(
         modifier = modifier
@@ -115,253 +126,247 @@ fun PlayerSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(
-                    if (state.isFullscreen) Modifier.height(340.dp)
-                    else Modifier.aspectRatio(16f / 9f)
+                    when {
+                        state.isFullscreen -> Modifier.height(340.dp)
+                        isAudioStage -> Modifier.height(156.dp)
+                        else -> Modifier.aspectRatio(16f / 9f)
+                    }
                 )
-                .background(if (current == null) colors.bgElevated else Color(0xFF05070B)),
+                .background(if (isAudioStage) colors.bgElevated else Color(0xFF05070B)),
             contentAlignment = Alignment.Center
         ) {
-            if (current == null) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(20.dp)
-                ) {
-                    Text("🎬", fontSize = 36.sp)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Připraveno k přehrávání",
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Vyhledejte video či hudbu nebo vložte URL odkaz.",
-                        color = colors.textSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-            } else {
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            player = exoPlayer
-                            useController = true
-                            layoutParams = FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                        }
-                    },
-                    update = { view ->
-                        if (view.player !== exoPlayer) {
-                            view.player = exoPlayer
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                if (state.streamMode == StreamMode.AUDIO_ONLY && !current.isLocal) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(colors.bgElevated.copy(alpha = 0.97f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(16.dp)
-                        ) {
-                            if (current.thumbnail.isNotBlank()) {
-                                AsyncImage(
-                                    model = current.thumbnail,
-                                    contentDescription = current.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(116.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .border(
-                                            2.dp,
-                                            platformAccentColor(current.platform).copy(alpha = 0.7f),
-                                            RoundedCornerShape(14.dp)
-                                        )
-                                )
-                            } else {
-                                Text("🎧", fontSize = 40.sp)
-                            }
-                            PlatformBadge(
-                                platform = current.platform,
-                                extractor = current.extractor,
-                                contentKind = current.contentKind.ifBlank { "Audio" },
-                                solid = false
-                            )
-                        }
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        player = exoPlayer
+                        useController = false
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
                     }
-                }
+                },
+                update = { view ->
+                    if (view.player !== exoPlayer) {
+                        view.player = exoPlayer
+                    }
+                    if (view.useController) {
+                        view.useController = false
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
 
-                Row(
+            if (isAudioStage) {
+                Box(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .fillMaxSize()
+                        .background(colors.bgElevated.copy(alpha = 0.97f)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    if (isPipSupported) {
-                        IconButton(
-                            onClick = onEnterPip,
-                            modifier = Modifier
-                                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PictureInPictureAlt,
-                                contentDescription = "Obraz v obraze (PiP)",
-                                tint = Color.White
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = onToggleFullscreen,
-                        modifier = Modifier
-                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(12.dp)
                     ) {
-                        Icon(
-                            imageVector = if (state.isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                            contentDescription = "Celá obrazovka",
-                            tint = Color.White
+                        if (current.thumbnail.isNotBlank()) {
+                            AsyncImage(
+                                model = current.thumbnail,
+                                contentDescription = current.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(92.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(
+                                        2.dp,
+                                        platformAccentColor(current.platform).copy(alpha = 0.7f),
+                                        RoundedCornerShape(12.dp)
+                                    )
+                            )
+                        } else {
+                            Text("🎧", fontSize = 36.sp)
+                        }
+                        PlatformBadge(
+                            platform = current.platform,
+                            extractor = current.extractor,
+                            contentKind = current.contentKind.ifBlank { "Audio" },
+                            solid = false
                         )
                     }
                 }
+            }
 
-                if (state.isResolvingStream) {
-                    Box(
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isPipSupported) {
+                    IconButton(
+                        onClick = onEnterPip,
                         modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.65f)),
-                        contentAlignment = Alignment.Center
+                            .size(34.dp)
+                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(color = colors.primaryBlue)
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "Načítám stream přes yt-dlp...",
-                                color = Color.White,
-                                fontSize = 12.sp
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Default.PictureInPictureAlt,
+                            contentDescription = "Obraz v obraze (PiP)",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
-
-                if (state.streamError != null) {
-                    Box(
+                IconButton(
+                    onClick = onToggleFullscreen,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                ) {
+                    Icon(
+                        imageVector = if (state.isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                        contentDescription = "Celá obrazovka",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                if (onCollapse != null) {
+                    IconButton(
+                        onClick = onCollapse,
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .background(colors.accentRed.copy(alpha = 0.92f))
-                            .padding(8.dp)
+                            .size(34.dp)
+                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
                     ) {
-                        Text(state.streamError, color = Color.White, fontSize = 12.sp)
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Minimalizovat přehrávač",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
+                }
+            }
+
+            if (state.isResolvingStream) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.65f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = colors.primaryBlue)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Načítám stream přes yt-dlp...",
+                            color = Color.White,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
+            if (state.streamError != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(colors.accentRed.copy(alpha = 0.92f))
+                        .padding(8.dp)
+                ) {
+                    Text(state.streamError, color = Color.White, fontSize = 12.sp)
                 }
             }
         }
 
-        // Seek bar & quick jump buttons
-        if (current != null) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.bgElevated)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+        // Seek bar & centered transport controls
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.bgElevated)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            val totalMs = state.totalDurationMs.coerceAtLeast(1L)
+            val sliderValue = if (isDraggingSlider) {
+                dragFraction
+            } else {
+                (state.currentPositionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+            }
+            val displayCurrentSec = if (isDraggingSlider) {
+                ((dragFraction * totalMs) / 1000L).toLong()
+            } else {
+                state.currentPositionMs / 1000L
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                val totalMs = state.totalDurationMs.coerceAtLeast(1L)
-                val sliderValue = if (isDraggingSlider) {
-                    dragFraction
-                } else {
-                    (state.currentPositionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
-                }
-                val displayCurrentSec = if (isDraggingSlider) {
-                    ((dragFraction * totalMs) / 1000L).toLong()
-                } else {
-                    state.currentPositionMs / 1000L
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = YtDlpRepository.formatDuration(displayCurrentSec).ifEmpty { "0:00" },
-                        color = colors.textPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Slider(
-                        value = sliderValue,
-                        onValueChange = {
-                            isDraggingSlider = true
-                            dragFraction = it
-                        },
-                        onValueChangeFinished = {
-                            val target = (dragFraction * totalMs).toLong()
-                            isDraggingSlider = false
-                            onSeekToMs(target)
-                        },
-                        colors = SliderDefaults.colors(
-                            thumbColor = colors.primaryBlue,
-                            activeTrackColor = colors.primaryBlue,
-                            inactiveTrackColor = colors.border
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 8.dp)
-                    )
-                    Text(
-                        text = YtDlpRepository.formatDuration(state.totalDurationMs / 1000L)
-                            .ifEmpty { current.durationString.ifEmpty { "0:00" } },
-                        color = colors.textSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-
-                SeekControlsRow(
-                    isPlaying = state.isPlaying,
-                    subText = when {
-                        current.isLocal -> "💬 Titulky: Lokální"
-                        !state.currentSubInfo.available -> "💬 CZ: Nedostupné"
-                        state.subtitlesEnabled -> "💬 CZ: Zap (${state.currentSubInfo.label})"
-                        else -> "💬 CZ: Vyp"
+                Text(
+                    text = YtDlpRepository.formatDuration(displayCurrentSec).ifEmpty { "0:00" },
+                    color = colors.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Slider(
+                    value = sliderValue,
+                    onValueChange = {
+                        isDraggingSlider = true
+                        dragFraction = it
                     },
-                    subsEnabled = state.currentSubInfo.available && !current.isLocal,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onSeekToStart = { onSeekToMs(0L) },
-                    onSeekByMs = onSeekByMs,
-                    onToggleSubtitles = onToggleSubtitles
+                    onValueChangeFinished = {
+                        val target = (dragFraction * totalMs).toLong()
+                        isDraggingSlider = false
+                        onSeekToMs(target)
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = colors.primaryBlue,
+                        activeTrackColor = colors.primaryBlue,
+                        inactiveTrackColor = colors.border
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp)
+                )
+                Text(
+                    text = YtDlpRepository.formatDuration(state.totalDurationMs / 1000L)
+                        .ifEmpty { current.durationString.ifEmpty { "0:00" } },
+                    color = colors.textSecondary,
+                    fontSize = 12.sp
                 )
             }
+
+            SeekControlsRow(
+                isPlaying = state.isPlaying,
+                subsAvailable = state.currentSubInfo.available && !current.isLocal,
+                subtitlesEnabled = state.subtitlesEnabled,
+                onTogglePlayPause = onTogglePlayPause,
+                onSeekToStart = { onSeekToMs(0L) },
+                onSeekByMs = onSeekByMs,
+                onToggleSubtitles = onToggleSubtitles
+            )
         }
 
-        // Now playing + Stream Mode + Audio Filter + Favorite + Download
+        // Now playing + Primary Actions + Collapsible Advanced Options
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(12.dp)
         ) {
-            if (current != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(bottom = 4.dp)
-                ) {
-                    PlatformBadge(
-                        platform = if (current.isLocal) MediaPlatform.LOCAL else current.platform,
-                        extractor = current.extractor,
-                        contentKind = current.contentKind
-                    )
-                }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(bottom = 4.dp)
+            ) {
+                PlatformBadge(
+                    platform = if (current.isLocal) MediaPlatform.LOCAL else current.platform,
+                    extractor = current.extractor,
+                    contentKind = current.contentKind
+                )
             }
             Text(
-                text = current?.title ?: "Nic se nepřehrává",
+                text = current.title,
                 color = colors.textPrimary,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 14.sp,
@@ -370,10 +375,10 @@ fun PlayerSection(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = when {
-                    current == null -> "Vyberte položku z vyhledávání, fronty, oblíbených nebo historie"
-                    current.isLocal -> "📁 Lokální soubor (${current.ext})"
-                    else -> "${current.channel}${if (current.durationString.isNotBlank()) " • ${current.durationString}" else ""}"
+                text = if (current.isLocal) {
+                    "Lokální soubor (${current.ext})"
+                } else {
+                    "${current.channel}${if (current.durationString.isNotBlank()) " • ${current.durationString}" else ""}"
                 },
                 color = colors.textSecondary,
                 fontSize = 12.sp,
@@ -384,10 +389,8 @@ fun PlayerSection(
             Spacer(Modifier.height(10.dp))
 
             StreamOptionsBar(
-                currentExists = current != null,
-                isLocal = current?.isLocal == true,
+                isLocal = current.isLocal,
                 isFavorite = isFavorite,
-                isPipSupported = isPipSupported,
                 streamMode = state.streamMode,
                 audioFilter = state.audioFilter,
                 eqEnabled = state.equalizerState.enabled,
@@ -397,89 +400,109 @@ fun PlayerSection(
                 onAudioFilterChange = onAudioFilterChange,
                 onOpenEqualizer = onOpenEqualizer,
                 onOpenSleepTimerAndSpeed = onOpenSleepTimerAndSpeed,
-                onEnterPip = onEnterPip,
                 onToggleFavorite = onToggleFavorite,
                 onOpenShare = onOpenShare,
-                onOpenDownload = onOpenDownload,
-                onToggleFullscreen = onToggleFullscreen
+                onOpenDownload = onOpenDownload
             )
         }
     }
 }
 
-@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SeekControlsRow(
     isPlaying: Boolean,
-    subText: String,
-    subsEnabled: Boolean,
+    subsAvailable: Boolean,
+    subtitlesEnabled: Boolean,
     onTogglePlayPause: () -> Unit,
     onSeekToStart: () -> Unit,
     onSeekByMs: (Long) -> Unit,
     onToggleSubtitles: () -> Unit
 ) {
     val colors = AppTheme.colors
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
     ) {
-        SmallControlChip("⏮ 0:00", onClick = onSeekToStart)
-        SmallControlChip("-30s", onClick = { onSeekByMs(-30_000L) })
-        SmallControlChip("-10s", onClick = { onSeekByMs(-10_000L) })
-        FilledTonalButton(
-            onClick = onTogglePlayPause,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            modifier = Modifier.height(32.dp),
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = colors.primaryBlue,
-                contentColor = Color.White
+        IconButton(
+            onClick = onSeekToStart,
+            modifier = Modifier.size(38.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.SkipPrevious,
+                contentDescription = "Od začátku",
+                tint = colors.textPrimary,
+                modifier = Modifier.size(22.dp)
             )
+        }
+        IconButton(
+            onClick = { onSeekByMs(-10_000L) },
+            modifier = Modifier.size(38.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Replay10,
+                contentDescription = "-10 s",
+                tint = colors.textPrimary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        IconButton(
+            onClick = onTogglePlayPause,
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(colors.primaryBlue)
         ) {
             Icon(
                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp)
+                contentDescription = if (isPlaying) "Pozastavit" else "Přehrát",
+                tint = Color.White,
+                modifier = Modifier.size(24.dp)
             )
         }
-        SmallControlChip("+10s", onClick = { onSeekByMs(10_000L) })
-        SmallControlChip("+30s", onClick = { onSeekByMs(30_000L) })
-        OutlinedButton(
-            onClick = onToggleSubtitles,
-            enabled = subsEnabled,
-            border = BorderStroke(1.dp, if (subsEnabled) colors.border else colors.border.copy(alpha = 0.55f)),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            modifier = Modifier.height(32.dp)
+        IconButton(
+            onClick = { onSeekByMs(10_000L) },
+            modifier = Modifier.size(38.dp)
         ) {
-            Text(subText, fontSize = 11.sp, color = if (subsEnabled) colors.textPrimary else colors.textSecondary)
+            Icon(
+                imageVector = Icons.Default.Forward10,
+                contentDescription = "+10 s",
+                tint = colors.textPrimary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        IconButton(
+            onClick = onToggleSubtitles,
+            enabled = subsAvailable,
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(
+                    if (subsAvailable && subtitlesEnabled) {
+                        colors.primaryBlue.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
+                    } else {
+                        Color.Transparent
+                    }
+                )
+        ) {
+            Icon(
+                imageVector = Icons.Default.ClosedCaption,
+                contentDescription = "České titulky",
+                tint = when {
+                    !subsAvailable -> colors.textSecondary.copy(alpha = 0.4f)
+                    subtitlesEnabled -> colors.primaryBlue
+                    else -> colors.textSecondary
+                },
+                modifier = Modifier.size(22.dp)
+            )
         }
     }
 }
 
 @Composable
-private fun SmallControlChip(label: String, onClick: () -> Unit) {
-    val colors = AppTheme.colors
-    FilledTonalButton(
-        onClick = onClick,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-        modifier = Modifier.height(32.dp),
-        colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = colors.bgSurface,
-            contentColor = colors.textPrimary
-        ),
-        border = BorderStroke(1.dp, colors.border.copy(alpha = 0.65f))
-    ) {
-        Text(label, fontSize = 11.sp)
-    }
-}
-
-@kotlin.OptIn(ExperimentalLayoutApi::class)
-@Composable
 private fun StreamOptionsBar(
-    currentExists: Boolean,
     isLocal: Boolean,
     isFavorite: Boolean,
-    isPipSupported: Boolean,
     streamMode: StreamMode,
     audioFilter: AudioFilterMode,
     eqEnabled: Boolean,
@@ -489,215 +512,254 @@ private fun StreamOptionsBar(
     onAudioFilterChange: (AudioFilterMode) -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenSleepTimerAndSpeed: () -> Unit,
-    onEnterPip: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenShare: () -> Unit,
-    onOpenDownload: () -> Unit,
-    onToggleFullscreen: () -> Unit
+    onOpenDownload: () -> Unit
 ) {
     val colors = AppTheme.colors
+    var showAdvancedOptions by remember { mutableStateOf(false) }
     var modeExpanded by remember { mutableStateOf(false) }
     var filterExpanded by remember { mutableStateOf(false) }
     val extrasBadge = formatPlaybackExtrasBadge(playbackExtras)
-    val enabledTextColor = colors.textPrimary
+    val hasActiveAdvancedOption = eqEnabled ||
+        audioFilter != AudioFilterMode.NONE ||
+        extrasBadge.isAnyActive ||
+        streamMode != StreamMode.FAST_VIDEO
     val disabledTextColor = colors.textSecondary.copy(alpha = 0.55f)
 
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Box {
-            OutlinedButton(
-                onClick = { modeExpanded = true },
-                border = BorderStroke(1.dp, colors.border),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier.height(36.dp)
-            ) {
-                Text(streamMode.label, fontSize = 11.sp, color = colors.textPrimary)
-            }
-            DropdownMenu(
-                expanded = modeExpanded,
-                onDismissRequest = { modeExpanded = false },
-                modifier = Modifier.background(colors.bgElevated)
-            ) {
-                StreamMode.entries.forEach { mode ->
-                    DropdownMenuItem(
-                        text = { Text(mode.label, color = colors.textPrimary, fontSize = 13.sp) },
-                        onClick = {
-                            modeExpanded = false
-                            onStreamModeChange(mode)
-                        }
-                    )
-                }
-            }
-        }
-
-        Box {
-            OutlinedButton(
-                onClick = { filterExpanded = true },
-                border = BorderStroke(1.dp, colors.border),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier.height(36.dp)
-            ) {
-                Text(audioFilter.label, fontSize = 11.sp, color = colors.textPrimary)
-            }
-            DropdownMenu(
-                expanded = filterExpanded,
-                onDismissRequest = { filterExpanded = false },
-                modifier = Modifier.background(colors.bgElevated)
-            ) {
-                AudioFilterMode.entries.forEach { filter ->
-                    DropdownMenuItem(
-                        text = { Text(filter.label, color = colors.textPrimary, fontSize = 13.sp) },
-                        onClick = {
-                            filterExpanded = false
-                            onAudioFilterChange(filter)
-                        }
-                    )
-                }
-            }
-        }
-
-        FilledTonalButton(
-            onClick = onOpenEqualizer,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-            modifier = Modifier.height(36.dp),
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = if (eqEnabled) {
-                    colors.primaryBlue.copy(alpha = if (colors.isDark) 0.25f else 0.14f)
-                } else {
-                    colors.bgElevated
-                },
-                contentColor = if (eqEnabled) colors.primaryBlue else colors.textPrimary
-            )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Default.Equalizer, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(
-                if (eqEnabled) "EQ: $eqPresetLabel" else "Equalizér",
-                fontSize = 11.sp
-            )
-        }
+            Button(
+                onClick = onOpenDownload,
+                enabled = !isLocal,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accentRed,
+                    contentColor = Color.White,
+                    disabledContainerColor = colors.bgElevated,
+                    disabledContentColor = disabledTextColor
+                )
+            ) {
+                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Stáhnout", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
 
-        FilledTonalButton(
-            onClick = onOpenSleepTimerAndSpeed,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-            modifier = Modifier.height(36.dp),
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = when {
-                    extrasBadge.isTimerActive -> colors.warningAmber.copy(alpha = if (colors.isDark) 0.22f else 0.15f)
-                    extrasBadge.isAnyActive -> colors.primaryBlue.copy(alpha = if (colors.isDark) 0.25f else 0.14f)
-                    else -> colors.bgElevated
-                },
-                contentColor = when {
-                    extrasBadge.isTimerActive -> colors.warningAmber
-                    extrasBadge.isAnyActive -> colors.primaryBlue
-                    else -> colors.textPrimary
-                }
-            )
-        ) {
-            Text(extrasBadge.label, fontSize = 11.sp, fontWeight = if (extrasBadge.isAnyActive) FontWeight.SemiBold else FontWeight.Normal)
-        }
-
-        if (isPipSupported) {
             OutlinedButton(
-                onClick = onEnterPip,
-                enabled = currentExists,
-                border = BorderStroke(1.dp, if (currentExists) colors.border else colors.border.copy(alpha = 0.55f)),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                onClick = onToggleFavorite,
+                enabled = !isLocal,
+                border = BorderStroke(
+                    1.dp,
+                    when {
+                        isLocal -> colors.border.copy(alpha = 0.55f)
+                        isFavorite -> colors.goldStar.copy(alpha = 0.7f)
+                        else -> colors.border
+                    }
+                ),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 modifier = Modifier.height(36.dp)
             ) {
                 Icon(
-                    Icons.Default.PictureInPictureAlt,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = if (currentExists) enabledTextColor else disabledTextColor
+                    imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                    contentDescription = if (isFavorite) "V oblíbených" else "Oblíbené",
+                    tint = when {
+                        isLocal -> disabledTextColor
+                        isFavorite -> colors.goldStar
+                        else -> colors.textPrimary
+                    },
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            OutlinedButton(
+                onClick = onOpenShare,
+                border = BorderStroke(1.dp, colors.border),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.height(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Cast,
+                    contentDescription = "Sdílet / Cast",
+                    tint = colors.primaryBlue,
+                    modifier = Modifier.size(16.dp)
                 )
                 Spacer(Modifier.width(4.dp))
-                Text("PiP", fontSize = 11.sp, color = if (currentExists) enabledTextColor else disabledTextColor)
+                Text("Sdílet", fontSize = 12.sp, color = colors.textPrimary, maxLines = 1)
+            }
+
+            val optionsHighlighted = showAdvancedOptions || hasActiveAdvancedOption
+            FilledTonalButton(
+                onClick = { showAdvancedOptions = !showAdvancedOptions },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.height(36.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = if (optionsHighlighted) {
+                        colors.primaryBlue.copy(alpha = if (colors.isDark) 0.24f else 0.14f)
+                    } else {
+                        colors.bgElevated
+                    },
+                    contentColor = if (optionsHighlighted) colors.primaryBlue else colors.textPrimary
+                )
+            ) {
+                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Možnosti", fontSize = 12.sp, maxLines = 1)
+                Icon(
+                    imageVector = if (showAdvancedOptions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
 
-        OutlinedButton(
-            onClick = onToggleFullscreen,
-            enabled = currentExists,
-            border = BorderStroke(1.dp, if (currentExists) colors.border else colors.border.copy(alpha = 0.55f)),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-            modifier = Modifier.height(36.dp)
-        ) {
-            Icon(
-                Icons.Default.Fullscreen,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = if (currentExists) enabledTextColor else disabledTextColor
-            )
-            Spacer(Modifier.width(4.dp))
-            Text("Na šířku", fontSize = 11.sp, color = if (currentExists) enabledTextColor else disabledTextColor)
-        }
+        AnimatedVisibility(visible = showAdvancedOptions) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.bgElevated)
+                    .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = { modeExpanded = true },
+                            border = BorderStroke(1.dp, colors.border),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(36.dp)
+                        ) {
+                            Text(
+                                streamMode.label,
+                                fontSize = 11.sp,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = modeExpanded,
+                            onDismissRequest = { modeExpanded = false },
+                            modifier = Modifier.background(colors.bgElevated)
+                        ) {
+                            StreamMode.entries.forEach { mode ->
+                                DropdownMenuItem(
+                                    text = { Text(mode.label, color = colors.textPrimary, fontSize = 13.sp) },
+                                    onClick = {
+                                        modeExpanded = false
+                                        onStreamModeChange(mode)
+                                    }
+                                )
+                            }
+                        }
+                    }
 
-        val favEnabled = currentExists && !isLocal
-        OutlinedButton(
-            onClick = onToggleFavorite,
-            enabled = favEnabled,
-            border = BorderStroke(1.dp, if (favEnabled) colors.border else colors.border.copy(alpha = 0.55f)),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-            modifier = Modifier.height(36.dp)
-        ) {
-            Icon(
-                imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                contentDescription = null,
-                tint = when {
-                    !favEnabled -> disabledTextColor
-                    isFavorite -> colors.goldStar
-                    else -> enabledTextColor
-                },
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                if (isFavorite) "V oblíbených" else "Oblíbené",
-                fontSize = 11.sp,
-                color = when {
-                    !favEnabled -> disabledTextColor
-                    isFavorite -> colors.goldStar
-                    else -> enabledTextColor
+                    Box(modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = { filterExpanded = true },
+                            border = BorderStroke(1.dp, colors.border),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(36.dp)
+                        ) {
+                            Text(
+                                audioFilter.label,
+                                fontSize = 11.sp,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = filterExpanded,
+                            onDismissRequest = { filterExpanded = false },
+                            modifier = Modifier.background(colors.bgElevated)
+                        ) {
+                            AudioFilterMode.entries.forEach { filter ->
+                                DropdownMenuItem(
+                                    text = { Text(filter.label, color = colors.textPrimary, fontSize = 13.sp) },
+                                    onClick = {
+                                        filterExpanded = false
+                                        onAudioFilterChange(filter)
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
-            )
-        }
 
-        OutlinedButton(
-            onClick = onOpenShare,
-            enabled = currentExists,
-            border = BorderStroke(1.dp, if (currentExists) colors.border else colors.border.copy(alpha = 0.55f)),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-            modifier = Modifier.height(36.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Default.Cast,
-                contentDescription = null,
-                tint = if (currentExists) colors.primaryBlue else disabledTextColor,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(Modifier.width(4.dp))
-            Text("Sdílet / Cast", fontSize = 11.sp, color = if (currentExists) enabledTextColor else disabledTextColor)
-        }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onOpenEqualizer,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = if (eqEnabled) {
+                                colors.primaryBlue.copy(alpha = if (colors.isDark) 0.25f else 0.14f)
+                            } else {
+                                colors.bgSurface
+                            },
+                            contentColor = if (eqEnabled) colors.primaryBlue else colors.textPrimary
+                        )
+                    ) {
+                        Icon(Icons.Default.Equalizer, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            if (eqEnabled) "EQ: $eqPresetLabel" else "Equalizér",
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
-        Button(
-            onClick = onOpenDownload,
-            enabled = currentExists && !isLocal,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            modifier = Modifier.height(36.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = colors.accentRed,
-                contentColor = Color.White,
-                disabledContainerColor = colors.bgElevated,
-                disabledContentColor = disabledTextColor
-            )
-        ) {
-            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Stáhnout / FFmpeg", fontSize = 11.sp)
+                    FilledTonalButton(
+                        onClick = onOpenSleepTimerAndSpeed,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = when {
+                                extrasBadge.isTimerActive -> colors.warningAmber.copy(alpha = if (colors.isDark) 0.22f else 0.15f)
+                                extrasBadge.isAnyActive -> colors.primaryBlue.copy(alpha = if (colors.isDark) 0.25f else 0.14f)
+                                else -> colors.bgSurface
+                            },
+                            contentColor = when {
+                                extrasBadge.isTimerActive -> colors.warningAmber
+                                extrasBadge.isAnyActive -> colors.primaryBlue
+                                else -> colors.textPrimary
+                            }
+                        )
+                    ) {
+                        Text(
+                            extrasBadge.label,
+                            fontSize = 11.sp,
+                            fontWeight = if (extrasBadge.isAnyActive) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }

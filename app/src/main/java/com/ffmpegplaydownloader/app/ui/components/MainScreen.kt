@@ -20,7 +20,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,39 +38,54 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocalCafe
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -89,13 +103,17 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -144,6 +162,15 @@ fun MainScreen(viewModel: MainViewModel) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val isPipSupported = remember(context) { PipHelper.isPipSupported(context) }
+
+    var isPlayerExpanded by rememberSaveable { mutableStateOf(true) }
+    var showClearHistoryConfirmDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.currentMedia?.id, state.currentMedia?.url, state.currentMedia?.localPath) {
+        if (state.currentMedia != null && state.selectedTab == MainTab.SEARCH) {
+            isPlayerExpanded = true
+        }
+    }
 
     val fallbackRecognizerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -261,600 +288,723 @@ fun MainScreen(viewModel: MainViewModel) {
             Scaffold(
                 containerColor = colors.bgMain,
                 bottomBar = {
-                    BottomNavigationBar(
-                        state = state,
-                        activeDownloadCount = activeDownloadCount,
-                        onSelectTab = viewModel::selectTab
-                    )
-                }
-            ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .background(colors.bgMain)
-        ) {
-            if (!state.isFullscreen) {
-                TopStudioHeader(
-                    ytdlpVersion = state.ytdlpVersion,
-                    ffmpegVersion = state.ffmpegVersion,
-                    isUpdating = state.isUpdatingYtDlp,
-                    cookiesStatus = state.cookiesStatus,
-                    onUpdateClick = viewModel::checkAndAutoUpdateYtDlp,
-                    onCookiesClick = viewModel::openCookiesDialog,
-                    onReadmeClick = viewModel::openReadmeDialog,
-                    onBuyMeACoffeeClick = {
-                        try {
-                            val intent = Intent(
-                                Intent.ACTION_VIEW,
-                                Uri.parse(BUY_ME_A_COFFEE_URL)
-                            ).apply {
-                                if (context !is Activity) {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        val current = state.currentMedia
+                        if (current != null && (state.selectedTab != MainTab.SEARCH || !isPlayerExpanded)) {
+                            CompactMiniPlayer(
+                                item = current,
+                                isPlaying = state.isPlaying,
+                                currentPositionMs = state.currentPositionMs,
+                                totalDurationMs = state.totalDurationMs,
+                                onTogglePlayPause = viewModel::togglePlayPause,
+                                onExpand = {
+                                    viewModel.selectTab(MainTab.SEARCH)
+                                    isPlayerExpanded = true
                                 }
-                            }
-                            context.startActivity(intent)
-                        } catch (_: ActivityNotFoundException) {
-                            viewModel.showStatusBanner("☕ V zařízení nebyl nalezen prohlížeč pro otevření $BUY_ME_A_COFFEE_URL")
-                        } catch (_: Exception) {
-                            viewModel.showStatusBanner("☕ Nepodařilo se otevřít odkaz $BUY_ME_A_COFFEE_URL")
-                        }
-                    },
-                    onExitClick = viewModel::requestExitApp
-                )
-
-                AnimatedVisibility(visible = state.statusBanner != null) {
-                    state.statusBanner?.let { banner ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(colors.primaryBlue.copy(alpha = if (colors.isDark) 0.16f else 0.12f))
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                banner,
-                                color = colors.textPrimary,
-                                fontSize = 12.sp,
-                                modifier = Modifier.weight(1f)
                             )
-                            IconButton(
-                                onClick = viewModel::dismissBanner,
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "Zavřít",
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
                         }
+                        BottomNavigationBar(
+                            state = state,
+                            activeDownloadCount = activeDownloadCount,
+                            onSelectTab = viewModel::selectTab
+                        )
                     }
                 }
-
-                // Search bar
-                Row(
+            ) { innerPadding ->
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .background(colors.bgMain)
                 ) {
-                    OutlinedTextField(
-                        value = state.searchQuery,
-                        onValueChange = viewModel::updateSearchQuery,
-                        placeholder = {
-                            Text(
-                                "Přirozený dotaz nebo URL...",
-                                fontSize = 12.sp,
-                                color = colors.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                    TopStudioHeader(
+                        ytdlpVersion = state.ytdlpVersion,
+                        ffmpegVersion = state.ffmpegVersion,
+                        isUpdating = state.isUpdatingYtDlp,
+                        cookiesStatus = state.cookiesStatus,
+                        historyCount = state.history.size,
+                        onUpdateClick = viewModel::checkAndAutoUpdateYtDlp,
+                        onCookiesClick = viewModel::openCookiesDialog,
+                        onClearHistoryClick = { showClearHistoryConfirmDialog = true },
+                        onReadmeClick = viewModel::openReadmeDialog,
+                        onBuyMeACoffeeClick = {
+                            try {
+                                val intent = Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse(BUY_ME_A_COFFEE_URL)
+                                ).apply {
+                                    if (context !is Activity) {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                }
+                                context.startActivity(intent)
+                            } catch (_: ActivityNotFoundException) {
+                                viewModel.showStatusBanner("V zařízení nebyl nalezen prohlížeč pro otevření $BUY_ME_A_COFFEE_URL")
+                            } catch (_: Exception) {
+                                viewModel.showStatusBanner("Nepodařilo se otevřít odkaz $BUY_ME_A_COFFEE_URL")
+                            }
                         },
-                        trailingIcon = if (state.searchQuery.isNotEmpty()) {
-                            {
+                        onExitClick = viewModel::requestExitApp
+                    )
+
+                    AnimatedVisibility(visible = state.statusBanner != null) {
+                        state.statusBanner?.let { banner ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(colors.primaryBlue.copy(alpha = if (colors.isDark) 0.16f else 0.12f))
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    banner,
+                                    color = colors.textPrimary,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
                                 IconButton(
-                                    onClick = { viewModel.updateSearchQuery("") },
-                                    modifier = Modifier.size(32.dp)
+                                    onClick = viewModel::dismissBanner,
+                                    modifier = Modifier.size(28.dp)
                                 ) {
                                     Icon(
                                         Icons.Default.Close,
-                                        contentDescription = "Vymazat hledání",
+                                        contentDescription = "Zavřít",
                                         tint = colors.textSecondary,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
-                        } else null,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = {
-                                focusManager.clearFocus()
-                                viewModel.search()
-                            }
-                        ),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = colors.primaryBlue,
-                            unfocusedBorderColor = colors.border,
-                            focusedTextColor = colors.textPrimary,
-                            unfocusedTextColor = colors.textPrimary,
-                            focusedContainerColor = colors.bgSurface,
-                            unfocusedContainerColor = colors.bgSurface,
-                            cursorColor = colors.primaryBlue
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilledTonalButton(
-                        onClick = onMicClick,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(0.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = if (state.isVoiceListening) colors.accentRed else colors.bgElevated,
-                            contentColor = if (state.isVoiceListening) Color.White else colors.textPrimary
-                        ),
-                        modifier = Modifier
-                            .width(48.dp)
-                            .height(54.dp)
-                            .border(
-                                1.dp,
-                                if (state.isVoiceListening) colors.accentRed else colors.border,
-                                RoundedCornerShape(10.dp)
-                            )
-                    ) {
-                        Icon(
-                            imageVector = if (state.isVoiceListening) Icons.Default.GraphicEq else Icons.Default.Mic,
-                            contentDescription = "Hlasové vyhledávání"
-                        )
+                        }
                     }
-                    Button(
-                        onClick = {
-                            focusManager.clearFocus()
-                            viewModel.search()
-                        },
-                        enabled = !state.isSearching,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(0.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.primaryBlue,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .width(52.dp)
-                            .height(54.dp)
-                    ) {
-                        Icon(Icons.Default.Search, contentDescription = "Hledat", tint = Color.White)
-                    }
-                }
 
-                AnimatedVisibility(visible = state.voiceError != null) {
-                    state.voiceError?.let { errMsg ->
+                    if (state.selectedTab == MainTab.SEARCH) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
-                                .padding(bottom = 6.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(colors.accentRed.copy(alpha = if (colors.isDark) 0.16f else 0.10f))
-                                .border(1.dp, colors.accentRed.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                Icons.Default.MicOff,
-                                contentDescription = null,
-                                tint = colors.accentRed,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = errMsg,
-                                color = colors.textPrimary,
-                                fontSize = 12.sp,
+                            val canClearSearch = state.searchQuery.isNotEmpty() ||
+                                state.searchResults.isNotEmpty() ||
+                                state.searchError != null
+                            OutlinedTextField(
+                                value = state.searchQuery,
+                                onValueChange = viewModel::updateSearchQuery,
+                                placeholder = {
+                                    Text(
+                                        "Hledat video, hudbu nebo URL...",
+                                        fontSize = 12.sp,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            viewModel.clearSearchField()
+                                        },
+                                        enabled = canClearSearch
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (canClearSearch) colors.bgHover else Color.Transparent
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Vymazat vyhledávací pole",
+                                                tint = if (canClearSearch) {
+                                                    colors.textPrimary
+                                                } else {
+                                                    colors.textSecondary.copy(alpha = 0.35f)
+                                                },
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        focusManager.clearFocus()
+                                        viewModel.search()
+                                    }
+                                ),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = colors.primaryBlue,
+                                    unfocusedBorderColor = colors.border,
+                                    focusedTextColor = colors.textPrimary,
+                                    unfocusedTextColor = colors.textPrimary,
+                                    focusedContainerColor = colors.bgSurface,
+                                    unfocusedContainerColor = colors.bgSurface,
+                                    cursorColor = colors.primaryBlue
+                                ),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.weight(1f)
                             )
-                            IconButton(
-                                onClick = viewModel::dismissVoiceError,
-                                modifier = Modifier.size(24.dp)
+                            FilledTonalButton(
+                                onClick = onMicClick,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(0.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = if (state.isVoiceListening) colors.accentRed else colors.bgElevated,
+                                    contentColor = if (state.isVoiceListening) Color.White else colors.textPrimary
+                                ),
+                                modifier = Modifier
+                                    .width(46.dp)
+                                    .height(52.dp)
+                                    .border(
+                                        1.dp,
+                                        if (state.isVoiceListening) colors.accentRed else colors.border,
+                                        RoundedCornerShape(10.dp)
+                                    )
                             ) {
                                 Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "Zavřít chybu hlasu",
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(15.dp)
+                                    imageVector = if (state.isVoiceListening) Icons.Default.GraphicEq else Icons.Default.Mic,
+                                    contentDescription = "Hlasové vyhledávání"
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    viewModel.search()
+                                },
+                                enabled = !state.isSearching,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(0.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.primaryBlue,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .width(50.dp)
+                                    .height(52.dp)
+                            ) {
+                                Icon(Icons.Default.Search, contentDescription = "Hledat", tint = Color.White)
+                            }
+                        }
+
+                        AnimatedVisibility(visible = state.voiceError != null) {
+                            state.voiceError?.let { errMsg ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp)
+                                        .padding(bottom = 6.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(colors.accentRed.copy(alpha = if (colors.isDark) 0.16f else 0.10f))
+                                        .border(1.dp, colors.accentRed.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.MicOff,
+                                        contentDescription = null,
+                                        tint = colors.accentRed,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = errMsg,
+                                        color = colors.textPrimary,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = viewModel::dismissVoiceError,
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = "Zavřít chybu hlasu",
+                                            tint = colors.textSecondary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        SearchOptionsStrip(
+                            selectedSource = state.searchSourceFilter,
+                            smartEnabled = state.smartSearchEnabled,
+                            onSelectSource = viewModel::updateSearchSourceFilter,
+                            onToggleSmart = viewModel::toggleSmartSearch
+                        )
+                    }
+
+                    // Main scrollable body
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (state.currentMedia != null && state.selectedTab == MainTab.SEARCH && isPlayerExpanded) {
+                            item(key = "player_section") {
+                                PlayerSection(
+                                    state = state,
+                                    exoPlayer = viewModel.playerController.exoPlayer,
+                                    isFavorite = viewModel.isFavorite(state.currentMedia),
+                                    isPipSupported = isPipSupported,
+                                    onTogglePlayPause = viewModel::togglePlayPause,
+                                    onSeekToMs = viewModel::seekToMs,
+                                    onSeekByMs = viewModel::seekByMs,
+                                    onToggleSubtitles = viewModel::toggleSubtitles,
+                                    onStreamModeChange = viewModel::changeStreamMode,
+                                    onAudioFilterChange = viewModel::changeAudioFilter,
+                                    onOpenEqualizer = viewModel::openEqualizer,
+                                    onOpenSleepTimerAndSpeed = viewModel::openSleepTimerDialog,
+                                    onEnterPip = triggerPip,
+                                    onToggleFavorite = {
+                                        state.currentMedia?.let { viewModel.toggleFavorite(it) }
+                                    },
+                                    onOpenShare = {
+                                        state.currentMedia?.let { viewModel.openShareModal(it) }
+                                    },
+                                    onOpenDownload = {
+                                        state.currentMedia?.let { viewModel.openDownloadModal(it) }
+                                    },
+                                    onToggleFullscreen = viewModel::toggleFullscreen,
+                                    onCollapse = { isPlayerExpanded = false }
                                 )
                             }
                         }
-                    }
-                }
 
-                SearchOptionsStrip(
-                    selectedSource = state.searchSourceFilter,
-                    smartEnabled = state.smartSearchEnabled,
-                    onSelectSource = viewModel::updateSearchSourceFilter,
-                    onToggleSmart = viewModel::toggleSmartSearch
-                )
-            }
-
-            // Main scrollable body (Player + Active Tab Content)
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                item(key = "player_section") {
-                    PlayerSection(
-                        state = state,
-                        exoPlayer = viewModel.playerController.exoPlayer,
-                        isFavorite = viewModel.isFavorite(state.currentMedia),
-                        isPipSupported = isPipSupported,
-                        onTogglePlayPause = viewModel::togglePlayPause,
-                        onSeekToMs = viewModel::seekToMs,
-                        onSeekByMs = viewModel::seekByMs,
-                        onToggleSubtitles = viewModel::toggleSubtitles,
-                        onStreamModeChange = viewModel::changeStreamMode,
-                        onAudioFilterChange = viewModel::changeAudioFilter,
-                        onOpenEqualizer = viewModel::openEqualizer,
-                        onOpenSleepTimerAndSpeed = viewModel::openSleepTimerDialog,
-                        onEnterPip = triggerPip,
-                        onToggleFavorite = {
-                            state.currentMedia?.let { viewModel.toggleFavorite(it) }
-                        },
-                        onOpenShare = {
-                            state.currentMedia?.let { viewModel.openShareModal(it) }
-                        },
-                        onOpenDownload = {
-                            state.currentMedia?.let { viewModel.openDownloadModal(it) }
-                        },
-                        onToggleFullscreen = viewModel::toggleFullscreen
-                    )
-                }
-
-                if (!state.isFullscreen) {
-                    when (state.selectedTab) {
-                        MainTab.SEARCH -> {
-                            if (state.isSearching) {
-                                item {
-                                    val msg = when (state.searchSourceFilter) {
-                                        SearchSourceFilter.YOUTUBE_MUSIC -> "Vyhledávám skladby na YouTube Music..."
-                                        SearchSourceFilter.YOUTUBE -> "Vyhledávám videa na YouTube..."
-                                        SearchSourceFilter.ALL -> "Chytré vyhledávání na YouTube a YouTube Music..."
-                                    }
-                                    LoadingCard(msg)
-                                }
-                            } else if (state.searchError != null) {
-                                item {
-                                    EmptyStateCard(state.searchError ?: "")
-                                }
-                            } else if (state.searchResults.isEmpty()) {
-                                item {
-                                    SearchQuickTagsCard(
-                                        onSelectTag = { query ->
-                                            viewModel.search(queryOverride = query)
+                        when (state.selectedTab) {
+                            MainTab.SEARCH -> {
+                                if (state.isSearching) {
+                                    item {
+                                        val msg = when (state.searchSourceFilter) {
+                                            SearchSourceFilter.YOUTUBE_MUSIC -> "Vyhledávám skladby na YouTube Music..."
+                                            SearchSourceFilter.YOUTUBE -> "Vyhledávám videa na YouTube..."
+                                            SearchSourceFilter.ALL -> "Vyhledávám na YouTube a YouTube Music..."
                                         }
-                                    )
-                                }
-                            } else {
-                                val ytCount = state.searchResults.count { it.platform == MediaPlatform.YOUTUBE }
-                                val ytmCount = state.searchResults.count { it.platform == MediaPlatform.YOUTUBE_MUSIC }
-                                val otherCount = state.searchResults.count { it.platform == MediaPlatform.OTHER }
-
-                                val displayedResults = when (state.resultPlatformFilter) {
-                                    ResultPlatformFilter.ALL -> state.searchResults
-                                    ResultPlatformFilter.YOUTUBE -> state.searchResults.filter { it.platform == MediaPlatform.YOUTUBE }
-                                    ResultPlatformFilter.YOUTUBE_MUSIC -> state.searchResults.filter { it.platform == MediaPlatform.YOUTUBE_MUSIC }
-                                    ResultPlatformFilter.OTHER -> state.searchResults.filter { it.platform == MediaPlatform.OTHER }
-                                }
-
-                                state.activeSearchPlan?.takeIf { it.isNaturalLanguage }?.let { plan ->
-                                    item(key = "smart_plan") {
-                                        SmartSearchPlanCard(
-                                            plan = plan,
-                                            onSearchLiteral = {
-                                                viewModel.search(
-                                                    queryOverride = plan.originalQuery,
-                                                    bypassSmartNlp = true
-                                                )
+                                        LoadingCard(msg)
+                                    }
+                                } else if (state.searchError != null) {
+                                    item {
+                                        EmptyStateCard(state.searchError ?: "")
+                                    }
+                                } else if (state.searchResults.isEmpty()) {
+                                    item {
+                                        SearchQuickTagsCard(
+                                            onSelectTag = { query ->
+                                                viewModel.search(queryOverride = query)
                                             }
                                         )
                                     }
-                                }
-
-                                item(key = "results_header") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        SectionHeader(
-                                            title = "Výsledky vyhledávání",
-                                            badge = "${displayedResults.size} / ${state.searchResults.size} položek"
-                                        )
-                                        PlatformFilterRow(
-                                            selected = state.resultPlatformFilter,
-                                            totalCount = state.searchResults.size,
-                                            ytCount = ytCount,
-                                            ytmCount = ytmCount,
-                                            otherCount = otherCount,
-                                            onSelect = viewModel::selectResultPlatformFilter
-                                        )
-                                    }
-                                }
-
-                                if (displayedResults.isEmpty()) {
-                                    item {
-                                        EmptyStateCard("Pro zvolenou platformu nebyly v těchto výsledcích nalezeny položky.")
-                                    }
                                 } else {
-                                    items(displayedResults, key = { "${it.platform.name}_${it.id}_${it.url}" }) { item ->
-                                        MediaSearchCard(
+                                    val ytCount = state.searchResults.count { it.platform == MediaPlatform.YOUTUBE }
+                                    val ytmCount = state.searchResults.count { it.platform == MediaPlatform.YOUTUBE_MUSIC }
+                                    val otherCount = state.searchResults.count { it.platform == MediaPlatform.OTHER }
+
+                                    val displayedResults = when (state.resultPlatformFilter) {
+                                        ResultPlatformFilter.ALL -> state.searchResults
+                                        ResultPlatformFilter.YOUTUBE -> state.searchResults.filter { it.platform == MediaPlatform.YOUTUBE }
+                                        ResultPlatformFilter.YOUTUBE_MUSIC -> state.searchResults.filter { it.platform == MediaPlatform.YOUTUBE_MUSIC }
+                                        ResultPlatformFilter.OTHER -> state.searchResults.filter { it.platform == MediaPlatform.OTHER }
+                                    }
+
+                                    state.activeSearchPlan?.takeIf { it.isNaturalLanguage }?.let { plan ->
+                                        item(key = "smart_plan") {
+                                            SmartSearchPlanCard(
+                                                plan = plan,
+                                                onSearchLiteral = {
+                                                    viewModel.search(
+                                                        queryOverride = plan.originalQuery,
+                                                        bypassSmartNlp = true
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    item(key = "results_header") {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                SectionHeader(
+                                                    title = "Výsledky",
+                                                    badge = "${displayedResults.size}"
+                                                )
+                                                TextButton(
+                                                    onClick = {
+                                                        focusManager.clearFocus()
+                                                        viewModel.clearSearchField()
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                    modifier = Modifier.height(30.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Close,
+                                                        contentDescription = null,
+                                                        tint = colors.textSecondary,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(
+                                                        "Vymazat",
+                                                        fontSize = 12.sp,
+                                                        color = colors.textSecondary
+                                                    )
+                                                }
+                                            }
+                                            PlatformFilterRow(
+                                                selected = state.resultPlatformFilter,
+                                                totalCount = state.searchResults.size,
+                                                ytCount = ytCount,
+                                                ytmCount = ytmCount,
+                                                otherCount = otherCount,
+                                                onSelect = viewModel::selectResultPlatformFilter
+                                            )
+                                        }
+                                    }
+
+                                    if (displayedResults.isEmpty()) {
+                                        item {
+                                            EmptyStateCard("Pro zvolenou platformu nebyly v těchto výsledcích nalezeny položky.")
+                                        }
+                                    } else {
+                                        items(displayedResults, key = { "${it.platform.name}_${it.id}_${it.url}" }) { item ->
+                                            MediaSearchCard(
+                                                item = item,
+                                                isFavorite = viewModel.isFavorite(item),
+                                                onPlayVideo = { viewModel.playMedia(item, StreamMode.FAST_VIDEO) },
+                                                onPlayAudio = { viewModel.playMedia(item, StreamMode.AUDIO_ONLY) },
+                                                onAddQueue = { viewModel.addToQueue(item) },
+                                                onToggleFav = { viewModel.toggleFavorite(item) },
+                                                onShare = { viewModel.openShareModal(item) },
+                                                onDownload = { viewModel.openDownloadModal(item) }
+                                            )
+                                        }
+                                    }
+                                    if (state.canLoadMore) {
+                                        item {
+                                            Button(
+                                                onClick = { viewModel.search(queryOverride = state.lastSearchQuery, append = true) },
+                                                enabled = !state.isLoadingMore,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = colors.primaryBlue,
+                                                    contentColor = Color.White
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 4.dp)
+                                            ) {
+                                                Text(
+                                                    if (state.isLoadingMore) "Načítám dalších 20..." else "Načíst dalších 20 výsledků",
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            MainTab.QUEUE -> {
+                                item {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        SectionHeader("Fronta", "${state.queue.size}")
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            FilledTonalButton(
+                                                onClick = viewModel::playNextInQueue,
+                                                enabled = state.queue.isNotEmpty(),
+                                                colors = ButtonDefaults.filledTonalButtonColors(
+                                                    containerColor = colors.bgElevated,
+                                                    contentColor = colors.textPrimary
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.height(34.dp)
+                                            ) {
+                                                Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Další", fontSize = 12.sp)
+                                            }
+                                            OutlinedButton(
+                                                onClick = viewModel::clearQueue,
+                                                enabled = state.queue.isNotEmpty(),
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (state.queue.isNotEmpty()) colors.border else colors.border.copy(alpha = 0.45f)
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.height(34.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.DeleteSweep,
+                                                    contentDescription = null,
+                                                    tint = if (state.queue.isNotEmpty()) colors.textSecondary else colors.textSecondary.copy(alpha = 0.45f),
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    "Vyčistit",
+                                                    fontSize = 12.sp,
+                                                    color = if (state.queue.isNotEmpty()) colors.textSecondary else colors.textSecondary.copy(alpha = 0.45f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (state.queue.isEmpty()) {
+                                    item { EmptyStateCard("Fronta přehrávání je prázdná.") }
+                                } else {
+                                    itemsIndexed(state.queue) { idx, item ->
+                                        SideListMediaCard(
                                             item = item,
+                                            isPlaying = state.currentMedia?.url == item.url,
                                             isFavorite = viewModel.isFavorite(item),
+                                            subtitleExtra = null,
+                                            onPlayVideo = { viewModel.playMedia(item) },
+                                            onPlayAudio = { viewModel.playMedia(item, StreamMode.AUDIO_ONLY) },
+                                            onAddQueue = null,
+                                            onToggleFav = { viewModel.toggleFavorite(item) },
+                                            onShare = { viewModel.openShareModal(item) },
+                                            onDownload = { viewModel.openDownloadModal(item) },
+                                            onRemove = { viewModel.removeFromQueue(idx) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            MainTab.FAVORITES -> {
+                                item {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        SectionHeader("Oblíbené", "${state.favorites.size}")
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Button(
+                                                onClick = viewModel::playAllFavorites,
+                                                enabled = state.favorites.isNotEmpty(),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = colors.primaryBlue,
+                                                    contentColor = Color.White
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.height(34.dp)
+                                            ) {
+                                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Přehrát vše", fontSize = 12.sp)
+                                            }
+                                            OutlinedButton(
+                                                onClick = viewModel::clearFavorites,
+                                                enabled = state.favorites.isNotEmpty(),
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (state.favorites.isNotEmpty()) colors.border else colors.border.copy(alpha = 0.45f)
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.height(34.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.DeleteSweep,
+                                                    contentDescription = "Vyčistit oblíbené",
+                                                    tint = if (state.favorites.isNotEmpty()) colors.textSecondary else colors.textSecondary.copy(alpha = 0.45f),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (state.favorites.isEmpty()) {
+                                    item { EmptyStateCard("Zatím nemáte žádná oblíbená videa. Klepněte na hvězdičku u videa.") }
+                                } else {
+                                    itemsIndexed(state.favorites) { _, item ->
+                                        SideListMediaCard(
+                                            item = item,
+                                            isPlaying = state.currentMedia?.url == item.url,
+                                            isFavorite = true,
+                                            subtitleExtra = null,
                                             onPlayVideo = { viewModel.playMedia(item, StreamMode.FAST_VIDEO) },
                                             onPlayAudio = { viewModel.playMedia(item, StreamMode.AUDIO_ONLY) },
                                             onAddQueue = { viewModel.addToQueue(item) },
                                             onToggleFav = { viewModel.toggleFavorite(item) },
                                             onShare = { viewModel.openShareModal(item) },
-                                            onDownload = { viewModel.openDownloadModal(item) }
+                                            onDownload = { viewModel.openDownloadModal(item) },
+                                            onRemove = { viewModel.toggleFavorite(item) }
                                         )
                                     }
                                 }
-                                if (state.canLoadMore) {
-                                    item {
-                                        Button(
-                                            onClick = { viewModel.search(queryOverride = state.lastSearchQuery, append = true) },
-                                            enabled = !state.isLoadingMore,
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = colors.primaryBlue,
-                                                contentColor = Color.White
+                            }
+
+                            MainTab.HISTORY -> {
+                                item {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        SectionHeader("Historie", "${state.history.size}")
+                                        FilledTonalButton(
+                                            onClick = { showClearHistoryConfirmDialog = true },
+                                            enabled = state.history.isNotEmpty(),
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = colors.accentRed.copy(alpha = if (colors.isDark) 0.16f else 0.10f),
+                                                contentColor = colors.accentRed,
+                                                disabledContainerColor = colors.bgElevated,
+                                                disabledContentColor = colors.textSecondary.copy(alpha = 0.45f)
                                             ),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 4.dp)
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(34.dp)
                                         ) {
+                                            Icon(
+                                                imageVector = Icons.Default.DeleteSweep,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(5.dp))
                                             Text(
-                                                if (state.isLoadingMore) "⏳ Načítám dalších 20..." else "➕ Načíst dalších 20 výsledků",
-                                                color = Color.White
+                                                text = "Vymazat historii",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
                                             )
                                         }
                                     }
                                 }
-                            }
-                        }
-
-                        MainTab.QUEUE -> {
-                            item {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    SectionHeader("Fronta přehrávání", "${state.queue.size}")
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        FilledTonalButton(
-                                            onClick = viewModel::playNextInQueue,
-                                            colors = ButtonDefaults.filledTonalButtonColors(
-                                                containerColor = colors.bgElevated,
-                                                contentColor = colors.textPrimary
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                        ) {
-                                            Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Další", fontSize = 12.sp)
+                                if (state.history.isEmpty()) {
+                                    item { EmptyStateCard("Historie přehrávání je zatím prázdná.") }
+                                } else {
+                                    itemsIndexed(state.history) { idx, item ->
+                                        val isCurrent = if (item.isLocal) {
+                                            state.currentMedia?.localPath == item.localPath
+                                        } else {
+                                            state.currentMedia?.url == item.url
                                         }
-                                        OutlinedButton(
-                                            onClick = viewModel::clearQueue,
-                                            border = BorderStroke(1.dp, colors.border),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                        ) {
-                                            Text("🗑 Vyčistit", fontSize = 12.sp, color = colors.textSecondary)
-                                        }
+                                        SideListMediaCard(
+                                            item = item,
+                                            isPlaying = isCurrent,
+                                            isFavorite = viewModel.isFavorite(item),
+                                            subtitleExtra = formatPlayedAt(item.playedAt),
+                                            onPlayVideo = { viewModel.playMedia(item, if (item.isLocal) null else StreamMode.FAST_VIDEO) },
+                                            onPlayAudio = if (item.isLocal) null else {
+                                                { viewModel.playMedia(item, StreamMode.AUDIO_ONLY) }
+                                            },
+                                            onAddQueue = if (item.isLocal) null else {
+                                                { viewModel.addToQueue(item) }
+                                            },
+                                            onToggleFav = if (item.isLocal) null else {
+                                                { viewModel.toggleFavorite(item) }
+                                            },
+                                            onShare = { viewModel.openShareModal(item) },
+                                            onDownload = if (item.isLocal) null else {
+                                                { viewModel.openDownloadModal(item) }
+                                            },
+                                            onRemove = { viewModel.removeFromHistory(idx) }
+                                        )
                                     }
                                 }
                             }
-                            if (state.queue.isEmpty()) {
-                                item { EmptyStateCard("Fronta přehrávání je prázdná.") }
-                            } else {
-                                itemsIndexed(state.queue) { idx, item ->
-                                    SideListMediaCard(
-                                        item = item,
-                                        isPlaying = state.currentMedia?.url == item.url,
-                                        isFavorite = viewModel.isFavorite(item),
-                                        subtitleExtra = null,
-                                        onPlayVideo = { viewModel.playMedia(item) },
-                                        onPlayAudio = { viewModel.playMedia(item, StreamMode.AUDIO_ONLY) },
-                                        onAddQueue = null,
-                                        onToggleFav = { viewModel.toggleFavorite(item) },
-                                        onShare = { viewModel.openShareModal(item) },
-                                        onDownload = { viewModel.openDownloadModal(item) },
-                                        onRemove = { viewModel.removeFromQueue(idx) }
-                                    )
-                                }
-                            }
-                        }
 
-                        MainTab.FAVORITES -> {
-                            item {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    SectionHeader("Oblíbená videa", "${state.favorites.size}")
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Button(
-                                            onClick = viewModel::playAllFavorites,
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = colors.primaryBlue,
-                                                contentColor = Color.White
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                        ) {
-                                            Text("▶ Přehrát vše", fontSize = 12.sp, color = Color.White)
-                                        }
-                                        OutlinedButton(
-                                            onClick = viewModel::clearFavorites,
-                                            border = BorderStroke(1.dp, colors.border),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                        ) {
-                                            Text("🗑", fontSize = 12.sp, color = colors.textSecondary)
-                                        }
+                            MainTab.DOWNLOADS -> {
+                                item {
+                                    SectionHeader("Stahování", "${state.downloads.size}")
+                                }
+                                if (state.downloads.isEmpty()) {
+                                    item { EmptyStateCard("Zatím neprobíhá žádné stahování ani FFmpeg konverze.") }
+                                } else {
+                                    items(state.downloads, key = { it.id }) { job ->
+                                        DownloadJobCard(
+                                            job = job,
+                                            onPlay = {
+                                                job.outputFilePath?.let { path ->
+                                                    viewModel.playMedia(
+                                                        MediaItem(
+                                                            id = path,
+                                                            title = job.outputFileName ?: job.title,
+                                                            url = "",
+                                                            isLocal = true,
+                                                            localPath = path,
+                                                            ext = job.format.name
+                                                        )
+                                                    )
+                                                }
+                                            },
+                                            onCancelOrRemove = { viewModel.cancelOrRemoveDownload(job.id) }
+                                        )
                                     }
                                 }
                             }
-                            if (state.favorites.isEmpty()) {
-                                item { EmptyStateCard("Zatím nemáte žádná oblíbená videa. Klepněte na ☆ u videa.") }
-                            } else {
-                                itemsIndexed(state.favorites) { _, item ->
-                                    SideListMediaCard(
-                                        item = item,
-                                        isPlaying = state.currentMedia?.url == item.url,
-                                        isFavorite = true,
-                                        subtitleExtra = null,
-                                        onPlayVideo = { viewModel.playMedia(item, StreamMode.FAST_VIDEO) },
-                                        onPlayAudio = { viewModel.playMedia(item, StreamMode.AUDIO_ONLY) },
-                                        onAddQueue = { viewModel.addToQueue(item) },
-                                        onToggleFav = { viewModel.toggleFavorite(item) },
-                                        onShare = { viewModel.openShareModal(item) },
-                                        onDownload = { viewModel.openDownloadModal(item) },
-                                        onRemove = { viewModel.toggleFavorite(item) }
-                                    )
-                                }
-                            }
-                        }
 
-                        MainTab.HISTORY -> {
-                            item {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    SectionHeader("Historie přehrávání", "${state.history.size}")
-                                    OutlinedButton(
-                                        onClick = viewModel::clearHistory,
-                                        border = BorderStroke(1.dp, colors.border),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            MainTab.LIBRARY -> {
+                                item {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("🗑 Smazat historii", fontSize = 12.sp, color = colors.textSecondary)
+                                        SectionHeader("Stažené soubory", "${state.libraryFiles.size}")
+                                        OutlinedButton(
+                                            onClick = viewModel::refreshLibrary,
+                                            border = BorderStroke(1.dp, colors.border),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(34.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Refresh,
+                                                contentDescription = null,
+                                                tint = colors.textPrimary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Obnovit", fontSize = 12.sp, color = colors.textPrimary)
+                                        }
                                     }
                                 }
-                            }
-                            if (state.history.isEmpty()) {
-                                item { EmptyStateCard("Historie přehrávání je zatím prázdná.") }
-                            } else {
-                                itemsIndexed(state.history) { idx, item ->
-                                    val isCurrent = if (item.isLocal) {
-                                        state.currentMedia?.localPath == item.localPath
-                                    } else {
-                                        state.currentMedia?.url == item.url
-                                    }
-                                    SideListMediaCard(
-                                        item = item,
-                                        isPlaying = isCurrent,
-                                        isFavorite = viewModel.isFavorite(item),
-                                        subtitleExtra = formatPlayedAt(item.playedAt),
-                                        onPlayVideo = { viewModel.playMedia(item, if (item.isLocal) null else StreamMode.FAST_VIDEO) },
-                                        onPlayAudio = if (item.isLocal) null else {
-                                            { viewModel.playMedia(item, StreamMode.AUDIO_ONLY) }
-                                        },
-                                        onAddQueue = if (item.isLocal) null else {
-                                            { viewModel.addToQueue(item) }
-                                        },
-                                        onToggleFav = if (item.isLocal) null else {
-                                            { viewModel.toggleFavorite(item) }
-                                        },
-                                        onShare = { viewModel.openShareModal(item) },
-                                        onDownload = if (item.isLocal) null else {
-                                            { viewModel.openDownloadModal(item) }
-                                        },
-                                        onRemove = { viewModel.removeFromHistory(idx) }
-                                    )
-                                }
-                            }
-                        }
-
-                        MainTab.DOWNLOADS -> {
-                            item {
-                                SectionHeader("Stahování a FFmpeg konverze", "${state.downloads.size}")
-                            }
-                            if (state.downloads.isEmpty()) {
-                                item { EmptyStateCard("Zatím neprobíhá žádné stahování ani FFmpeg konverze.") }
-                            } else {
-                                items(state.downloads, key = { it.id }) { job ->
-                                    DownloadJobCard(
-                                        job = job,
-                                        onPlay = {
-                                            job.outputFilePath?.let { path ->
-                                                viewModel.playMedia(
+                                if (state.libraryFiles.isEmpty()) {
+                                    item { EmptyStateCard("Ve složce Downloads/FFMPEGplaydownloader zatím nic není.") }
+                                } else {
+                                    items(state.libraryFiles, key = { it.path }) { file ->
+                                        LibraryFileCard(
+                                            file = file,
+                                            onPlay = { viewModel.playLocalFile(file) },
+                                            onOpenFfmpeg = { viewModel.openLocalFfmpegDialog(file) },
+                                            onShare = {
+                                                viewModel.openShareModal(
                                                     MediaItem(
-                                                        id = path,
-                                                        title = job.outputFileName ?: job.title,
+                                                        id = file.path,
+                                                        title = file.name,
                                                         url = "",
+                                                        extractor = "Lokální",
+                                                        platform = MediaPlatform.LOCAL,
                                                         isLocal = true,
-                                                        localPath = path,
-                                                        ext = job.format.name
+                                                        localPath = file.path,
+                                                        ext = file.ext
                                                     )
                                                 )
-                                            }
-                                        },
-                                        onCancelOrRemove = { viewModel.cancelOrRemoveDownload(job.id) }
-                                    )
-                                }
-                            }
-                        }
-
-                        MainTab.LIBRARY -> {
-                            item {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    SectionHeader("Stažené soubory", "${state.libraryFiles.size}")
-                                    OutlinedButton(
-                                        onClick = viewModel::refreshLibrary,
-                                        border = BorderStroke(1.dp, colors.border),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Refresh,
-                                            contentDescription = null,
-                                            tint = colors.textPrimary,
-                                            modifier = Modifier.size(16.dp)
+                                            },
+                                            onDelete = { viewModel.deleteLocalFile(file) }
                                         )
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Obnovit", fontSize = 12.sp, color = colors.textPrimary)
                                     }
-                                }
-                            }
-                            if (state.libraryFiles.isEmpty()) {
-                                item { EmptyStateCard("Ve složce Downloads/FFMPEGplaydownloader zatím nic není.") }
-                            } else {
-                                items(state.libraryFiles, key = { it.path }) { file ->
-                                    LibraryFileCard(
-                                        file = file,
-                                        onPlay = { viewModel.playLocalFile(file) },
-                                        onOpenFfmpeg = { viewModel.openLocalFfmpegDialog(file) },
-                                        onShare = {
-                                            viewModel.openShareModal(
-                                                MediaItem(
-                                                    id = file.path,
-                                                    title = file.name,
-                                                    url = "",
-                                                    extractor = "Lokální",
-                                                    platform = MediaPlatform.LOCAL,
-                                                    isLocal = true,
-                                                    localPath = file.path,
-                                                    ext = file.ext
-                                                )
-                                            )
-                                        },
-                                        onDelete = { viewModel.deleteLocalFile(file) }
-                                    )
                                 }
                             }
                         }
@@ -862,10 +1012,8 @@ fun MainScreen(viewModel: MainViewModel) {
                 }
             }
         }
-            }
-        }
 
-        // Studio Equalizer Modal (works in both portrait and landscape fullscreen)
+        // Studio Equalizer Modal
         if (state.showEqualizerDialog && !state.isInPipMode) {
             EqualizerDialog(
                 state = state.equalizerState,
@@ -970,6 +1118,56 @@ fun MainScreen(viewModel: MainViewModel) {
             )
         }
 
+        // Clear History Confirmation Dialog
+        if (showClearHistoryConfirmDialog && !state.isInPipMode) {
+            AlertDialog(
+                onDismissRequest = { showClearHistoryConfirmDialog = false },
+                containerColor = colors.bgSurface,
+                titleContentColor = colors.textPrimary,
+                textContentColor = colors.textSecondary,
+                icon = {
+                    Icon(
+                        imageVector = Icons.Default.DeleteSweep,
+                        contentDescription = null,
+                        tint = colors.accentRed
+                    )
+                },
+                title = {
+                    Text(
+                        text = "Vymazat historii přehrávání?",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    )
+                },
+                text = {
+                    Text(
+                        text = "Odstraní všech ${state.history.size} položek z historie přehrávání. Tuto akci nelze vrátit.",
+                        fontSize = 13.sp,
+                        color = colors.textSecondary
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showClearHistoryConfirmDialog = false
+                            viewModel.clearHistory()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accentRed,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text("Vymazat historii", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showClearHistoryConfirmDialog = false }) {
+                        Text("Zrušit", fontSize = 12.sp, color = colors.textPrimary)
+                    }
+                }
+            )
+        }
+
         // Graceful App Exit Confirmation Dialog
         if (state.showExitConfirmDialog && !state.isInPipMode) {
             val activeFfmpegCount = if (state.localFfmpegJob.isProcessing) 1 else 0
@@ -1006,7 +1204,7 @@ fun MainScreen(viewModel: MainViewModel) {
                         )
                         if (activeTasksSummary.isNotEmpty()) {
                             Text(
-                                text = "⚠️ Aktivní úlohy budou zrušeny ($activeTasksSummary).",
+                                text = "Aktivní úlohy budou zrušeny ($activeTasksSummary).",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = colors.warningAmber
@@ -1035,29 +1233,32 @@ fun MainScreen(viewModel: MainViewModel) {
     }
 }
 
-@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TopStudioHeader(
     ytdlpVersion: String,
     ffmpegVersion: String,
     isUpdating: Boolean,
     cookiesStatus: CookiesStatus,
+    historyCount: Int,
     onUpdateClick: () -> Unit,
     onCookiesClick: () -> Unit,
+    onClearHistoryClick: () -> Unit,
     onReadmeClick: () -> Unit,
     onBuyMeACoffeeClick: () -> Unit,
     onExitClick: () -> Unit
 ) {
     val colors = AppTheme.colors
+    var menuExpanded by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(colors.bgSurface)
-            .border(1.dp, colors.border)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -1065,12 +1266,12 @@ private fun TopStudioHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 6.dp)
+                    .padding(end = 8.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .background(
                             Brush.linearGradient(
                                 listOf(colors.accentRed, colors.accentOrange)
@@ -1078,54 +1279,188 @@ private fun TopStudioHeader(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("▶", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
                 Spacer(Modifier.width(8.dp))
-                Column {
-                    Text(
-                        "FFMPEGplaydownloader",
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        "Přehrávač & vyhledávač s FFmpeg a yt-dlp",
-                        color = colors.textSecondary,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = "FFMPEG Player",
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                FilledTonalButton(
-                    onClick = onUpdateClick,
-                    enabled = !isUpdating,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier.height(32.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = colors.bgElevated,
-                        contentColor = colors.textPrimary
-                    )
-                ) {
-                    Text(
-                        text = if (isUpdating) "⏳ Aktualizuji..." else "🔄 Aktualizovat",
-                        fontSize = 11.sp,
-                        maxLines = 1
-                    )
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Menu a nástroje",
+                                tint = colors.textPrimary
+                            )
+                            val dotColor = when {
+                                isUpdating -> colors.warningAmber
+                                cookiesStatus.hasFile && cookiesStatus.enabled -> colors.successGreen
+                                else -> null
+                            }
+                            if (dotColor != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                )
+                            }
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        modifier = Modifier.background(colors.bgElevated)
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "FFmpeg: $ffmpegVersion\nyt-dlp: $ytdlpVersion",
+                                    color = colors.textSecondary,
+                                    fontSize = 11.sp
+                                )
+                            },
+                            onClick = {},
+                            enabled = false
+                        )
+                        HorizontalDivider(color = colors.border)
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = if (isUpdating) "Aktualizuji yt-dlp..." else "Aktualizovat yt-dlp",
+                                    color = colors.textPrimary,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            enabled = !isUpdating,
+                            onClick = {
+                                menuExpanded = false
+                                onUpdateClick()
+                            }
+                        )
+                        val cookiesSubtitle = when {
+                            cookiesStatus.hasFile && cookiesStatus.enabled -> "Aktivní"
+                            cookiesStatus.hasFile && !cookiesStatus.enabled -> "Pozastaveno"
+                            else -> "Nenastaveno"
+                        }
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Key,
+                                    contentDescription = null,
+                                    tint = when {
+                                        cookiesStatus.hasFile && cookiesStatus.enabled -> colors.successGreen
+                                        cookiesStatus.hasFile && !cookiesStatus.enabled -> colors.warningAmber
+                                        else -> colors.textPrimary
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            text = {
+                                Column {
+                                    Text("Cookies", color = colors.textPrimary, fontSize = 13.sp)
+                                    Text(cookiesSubtitle, color = colors.textSecondary, fontSize = 11.sp)
+                                }
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onCookiesClick()
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteSweep,
+                                    contentDescription = null,
+                                    tint = if (historyCount > 0) colors.accentRed else colors.textSecondary.copy(alpha = 0.5f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = "Vymazat historii ($historyCount)",
+                                    color = if (historyCount > 0) colors.accentRed else colors.textSecondary.copy(alpha = 0.5f),
+                                    fontSize = 13.sp
+                                )
+                            },
+                            enabled = historyCount > 0,
+                            onClick = {
+                                menuExpanded = false
+                                onClearHistoryClick()
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                                    contentDescription = null,
+                                    tint = colors.primaryBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            text = {
+                                Text("Nápověda / README", color = colors.textPrimary, fontSize = 13.sp)
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onReadmeClick()
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.LocalCafe,
+                                    contentDescription = null,
+                                    tint = colors.goldStar,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            text = {
+                                Text("Buy Me a Coffee", color = colors.textPrimary, fontSize = 13.sp)
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onBuyMeACoffeeClick()
+                            }
+                        )
+                    }
                 }
 
                 FilledTonalButton(
                     onClick = onExitClick,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     modifier = Modifier
-                        .height(32.dp)
+                        .height(36.dp)
                         .border(
                             1.dp,
                             colors.accentRed.copy(alpha = 0.45f),
@@ -1133,155 +1468,130 @@ private fun TopStudioHeader(
                         ),
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = colors.accentRed.copy(alpha = if (colors.isDark) 0.14f else 0.10f),
+                        containerColor = colors.accentRed.copy(alpha = if (colors.isDark) 0.18f else 0.12f),
                         contentColor = colors.accentRed
                     )
                 ) {
                     Icon(
                         imageVector = Icons.Default.PowerSettingsNew,
                         contentDescription = "Ukončit aplikaci",
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(16.dp)
                     )
-                    Spacer(Modifier.width(3.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
                         text = "Ukončit",
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
                 }
             }
         }
-
-        Spacer(Modifier.height(6.dp))
-
-        val cookiesDotColor = when {
-            cookiesStatus.hasFile && cookiesStatus.enabled -> colors.successGreen
-            cookiesStatus.hasFile && !cookiesStatus.enabled -> colors.warningAmber
-            else -> colors.textSecondary
-        }
-        val cookiesLabel = when {
-            cookiesStatus.hasFile && cookiesStatus.enabled -> "🍪 Cookies: Aktivní"
-            cookiesStatus.hasFile && !cookiesStatus.enabled -> "🍪 Cookies: Pozastaveno"
-            else -> "🍪 Cookies"
-        }
-        val cookiesBorderColor = when {
-            cookiesStatus.hasFile && cookiesStatus.enabled -> colors.successGreen.copy(alpha = 0.55f)
-            cookiesStatus.hasFile && !cookiesStatus.enabled -> colors.warningAmber.copy(alpha = 0.55f)
-            else -> colors.border
-        }
-        val cookiesLabelColor = when {
-            cookiesStatus.hasFile && cookiesStatus.enabled -> colors.successGreen
-            cookiesStatus.hasFile && !cookiesStatus.enabled -> colors.warningAmber
-            else -> colors.textPrimary
-        }
-
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            StatusPill(
-                dotColor = colors.successGreen,
-                label = "FFmpeg: $ffmpegVersion"
-            )
-            StatusPill(
-                dotColor = if (isUpdating) colors.warningAmber else colors.successGreen,
-                label = "yt-dlp: $ytdlpVersion"
-            )
-            StatusPill(
-                dotColor = cookiesDotColor,
-                label = cookiesLabel,
-                borderColor = cookiesBorderColor,
-                labelColor = cookiesLabelColor,
-                onClick = onCookiesClick
-            )
-            StatusPill(
-                dotColor = colors.primaryBlue,
-                label = "📖 README",
-                borderColor = colors.primaryBlue.copy(alpha = 0.55f),
-                labelColor = colors.textPrimary,
-                onClick = onReadmeClick
-            )
-            BuyMeACoffeePill(onClick = onBuyMeACoffeeClick)
-        }
+        HorizontalDivider(color = colors.border)
     }
 }
 
 @Composable
-private fun BuyMeACoffeePill(
-    onClick: () -> Unit
+private fun CompactMiniPlayer(
+    item: MediaItem,
+    isPlaying: Boolean,
+    currentPositionMs: Long,
+    totalDurationMs: Long,
+    onTogglePlayPause: () -> Unit,
+    onExpand: () -> Unit
 ) {
     val colors = AppTheme.colors
-    val coffeeContentColor = if (colors.isDark) colors.goldStar else Color(0xFF92400E)
-    val coffeeGradient = if (colors.isDark) {
-        listOf(
-            Color(0xFF3A2A10),
-            colors.goldStar.copy(alpha = 0.16f)
-        )
+    val progress = if (totalDurationMs > 0L) {
+        (currentPositionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
     } else {
-        listOf(
-            Color(0xFFFEF3C7),
-            colors.goldStar.copy(alpha = 0.14f)
-        )
+        0f
     }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+
+    Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(Brush.horizontalGradient(coffeeGradient))
-            .border(1.dp, colors.goldStar.copy(alpha = 0.6f), RoundedCornerShape(50))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 3.dp)
+            .fillMaxWidth()
+            .background(colors.bgSurface)
     ) {
-        Icon(
-            imageVector = Icons.Default.LocalCafe,
-            contentDescription = "Buy Me a Coffee",
-            tint = coffeeContentColor,
-            modifier = Modifier.size(12.dp)
-        )
-        Spacer(Modifier.width(4.dp))
-        Text(
-            text = "☕ Buy Me a Coffee",
-            color = coffeeContentColor,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun StatusPill(
-    dotColor: Color,
-    label: String,
-    borderColor: Color? = null,
-    labelColor: Color? = null,
-    onClick: (() -> Unit)? = null
-) {
-    val colors = AppTheme.colors
-    val resolvedBorder = borderColor ?: colors.border
-    val resolvedLabel = labelColor ?: colors.textSecondary
-    val baseModifier = Modifier
-        .clip(RoundedCornerShape(50))
-        .background(colors.bgElevated)
-        .border(1.dp, resolvedBorder, RoundedCornerShape(50))
-    val pillModifier = if (onClick != null) {
-        baseModifier.clickable(onClick = onClick)
-    } else {
-        baseModifier
-    }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = pillModifier.padding(horizontal = 8.dp, vertical = 3.dp)
-    ) {
-        Box(
+        HorizontalDivider(color = colors.border)
+        LinearProgressIndicator(
+            progress = { progress },
+            color = colors.primaryBlue,
+            trackColor = colors.border,
             modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(dotColor)
+                .fillMaxWidth()
+                .height(2.dp)
         )
-        Spacer(Modifier.width(5.dp))
-        Text(label, color = resolvedLabel, fontSize = 10.sp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onExpand)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.bgElevated),
+                contentAlignment = Alignment.Center
+            ) {
+                if (item.thumbnail.isNotBlank()) {
+                    AsyncImage(
+                        model = item.thumbnail,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.MusicNote,
+                        contentDescription = null,
+                        tint = colors.primaryBlue,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title,
+                    color = colors.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (item.isLocal) "Lokální soubor" else item.channel.ifBlank { item.platform.displayName },
+                    color = colors.textSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(
+                onClick = onTogglePlayPause,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (isPlaying) "Pozastavit" else "Přehrát",
+                    tint = colors.primaryBlue
+                )
+            }
+            IconButton(
+                onClick = onExpand,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowUp,
+                    contentDescription = "Rozbalit přehrávač",
+                    tint = colors.textSecondary
+                )
+            }
+        }
     }
 }
 
@@ -1292,55 +1602,102 @@ private fun BottomNavigationBar(
     onSelectTab: (MainTab) -> Unit
 ) {
     val colors = AppTheme.colors
-    NavigationBar(
-        containerColor = colors.bgSurface,
-        contentColor = colors.textPrimary
-    ) {
-        MainTab.entries.forEach { tab ->
-            val icon = when (tab) {
-                MainTab.SEARCH -> Icons.Default.Search
-                MainTab.QUEUE -> Icons.Default.QueueMusic
-                MainTab.FAVORITES -> Icons.Default.Star
-                MainTab.HISTORY -> Icons.Default.History
-                MainTab.DOWNLOADS -> Icons.Default.Download
-                MainTab.LIBRARY -> Icons.Default.Folder
-            }
-            val badgeText = when (tab) {
-                MainTab.QUEUE -> if (state.queue.isNotEmpty()) "${state.queue.size}" else null
-                MainTab.FAVORITES -> if (state.favorites.isNotEmpty()) "${state.favorites.size}" else null
-                MainTab.HISTORY -> if (state.history.isNotEmpty()) "${state.history.size}" else null
-                MainTab.DOWNLOADS -> if (activeDownloadCount > 0) "$activeDownloadCount" else null
-                MainTab.LIBRARY -> if (state.libraryFiles.isNotEmpty()) "${state.libraryFiles.size}" else null
-                MainTab.SEARCH -> null
-            }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider(color = colors.border)
+        NavigationBar(
+            containerColor = colors.bgSurface,
+            contentColor = colors.textPrimary
+        ) {
+            MainTab.entries.forEach { tab ->
+                val icon = when (tab) {
+                    MainTab.SEARCH -> Icons.Default.Search
+                    MainTab.QUEUE -> Icons.AutoMirrored.Filled.QueueMusic
+                    MainTab.FAVORITES -> Icons.Default.Star
+                    MainTab.HISTORY -> Icons.Default.History
+                    MainTab.DOWNLOADS -> Icons.Default.Download
+                    MainTab.LIBRARY -> Icons.Default.Folder
+                }
+                val badgeCount = when (tab) {
+                    MainTab.QUEUE -> state.queue.size
+                    MainTab.FAVORITES -> state.favorites.size
+                    MainTab.HISTORY -> state.history.size
+                    MainTab.DOWNLOADS -> activeDownloadCount
+                    MainTab.LIBRARY -> state.libraryFiles.size
+                    MainTab.SEARCH -> 0
+                }
 
-            NavigationBarItem(
-                selected = state.selectedTab == tab,
-                onClick = { onSelectTab(tab) },
-                icon = {
-                    Icon(icon, contentDescription = tab.title, modifier = Modifier.size(20.dp))
-                },
-                label = {
-                    Text(
-                        text = if (badgeText != null) "${tab.title} ($badgeText)" else tab.title,
-                        fontSize = 9.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                NavigationBarItem(
+                    selected = state.selectedTab == tab,
+                    onClick = { onSelectTab(tab) },
+                    icon = {
+                        if (badgeCount > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge(
+                                        containerColor = colors.primaryBlue,
+                                        contentColor = Color.White
+                                    ) {
+                                        Text(
+                                            text = if (badgeCount > 99) "99+" else "$badgeCount",
+                                            fontSize = 9.sp
+                                        )
+                                    }
+                                }
+                            ) {
+                                Icon(icon, contentDescription = tab.title, modifier = Modifier.size(20.dp))
+                            }
+                        } else {
+                            Icon(icon, contentDescription = tab.title, modifier = Modifier.size(20.dp))
+                        }
+                    },
+                    label = {
+                        Text(
+                            text = tab.title,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = colors.primaryBlue,
+                        selectedTextColor = colors.primaryBlue,
+                        unselectedIconColor = colors.textSecondary,
+                        unselectedTextColor = colors.textSecondary,
+                        indicatorColor = colors.primaryBlue.copy(alpha = if (colors.isDark) 0.14f else 0.12f)
                     )
-                },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = colors.primaryBlue,
-                    selectedTextColor = colors.primaryBlue,
-                    unselectedIconColor = colors.textSecondary,
-                    unselectedTextColor = colors.textSecondary,
-                    indicatorColor = colors.primaryBlue.copy(alpha = if (colors.isDark) 0.14f else 0.12f)
                 )
-            )
+            }
         }
     }
 }
 
-@kotlin.OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactCardIconAction(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    borderColor: Color,
+    containerColor: Color,
+    sizeDp: Int = 34,
+    onClick: () -> Unit
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(containerColor)
+            .border(1.dp, borderColor, RoundedCornerShape(8.dp))
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
 @Composable
 private fun MediaSearchCard(
     item: MediaItem,
@@ -1443,12 +1800,12 @@ private fun MediaSearchCard(
             ).joinToString(" • ")
             Text(meta, color = colors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
 
-            FlowRow(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (isYtMusic) {
                     Button(
@@ -1458,11 +1815,11 @@ private fun MediaSearchCard(
                             contentColor = Color.White
                         ),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier.height(34.dp)
                     ) {
                         Icon(Icons.Default.Headphones, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Poslech", fontSize = 11.sp, color = Color.White)
+                        Text("Poslech", fontSize = 12.sp, color = Color.White)
                     }
                     FilledTonalButton(
                         onClick = onPlayVideo,
@@ -1471,11 +1828,11 @@ private fun MediaSearchCard(
                             containerColor = colors.bgSurface,
                             contentColor = colors.textPrimary
                         ),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier.height(34.dp)
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Video", fontSize = 11.sp)
+                        Text("Video", fontSize = 12.sp)
                     }
                 } else {
                     Button(
@@ -1485,11 +1842,11 @@ private fun MediaSearchCard(
                             contentColor = Color.White
                         ),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier.height(34.dp)
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Přehrát", fontSize = 11.sp, color = Color.White)
+                        Text("Přehrát", fontSize = 12.sp, color = Color.White)
                     }
                     FilledTonalButton(
                         onClick = onPlayAudio,
@@ -1498,56 +1855,45 @@ private fun MediaSearchCard(
                             containerColor = colors.bgSurface,
                             contentColor = colors.textPrimary
                         ),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier.height(34.dp)
                     ) {
                         Icon(Icons.Default.MusicNote, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Zvuk", fontSize = 11.sp)
+                        Text("Zvuk", fontSize = 12.sp)
                     }
                 }
-                FilledTonalButton(
-                    onClick = onAddQueue,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = colors.bgSurface,
-                        contentColor = colors.textPrimary
-                    ),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Text("➕ Fronta", fontSize = 11.sp)
-                }
-                FilledTonalButton(
-                    onClick = onShare,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = colors.bgSurface,
-                        contentColor = colors.textPrimary
-                    ),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Sdílet", fontSize = 11.sp)
-                }
-                Button(
-                    onClick = onDownload,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accentRed,
-                        contentColor = Color.White
-                    ),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Stáhnout", fontSize = 11.sp, color = Color.White)
-                }
+
+                Spacer(Modifier.weight(1f))
+
+                CompactCardIconAction(
+                    icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                    contentDescription = "Přidat do fronty",
+                    tint = colors.textPrimary,
+                    borderColor = colors.border,
+                    containerColor = colors.bgSurface,
+                    onClick = onAddQueue
+                )
+                CompactCardIconAction(
+                    icon = Icons.Default.Share,
+                    contentDescription = "Sdílet",
+                    tint = colors.textPrimary,
+                    borderColor = colors.border,
+                    containerColor = colors.bgSurface,
+                    onClick = onShare
+                )
+                CompactCardIconAction(
+                    icon = Icons.Default.Download,
+                    contentDescription = "Stáhnout",
+                    tint = colors.accentRed,
+                    borderColor = colors.accentRed.copy(alpha = 0.45f),
+                    containerColor = colors.accentRed.copy(alpha = if (colors.isDark) 0.14f else 0.10f),
+                    onClick = onDownload
+                )
             }
         }
     }
 }
 
-@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SideListMediaCard(
     item: MediaItem,
@@ -1572,6 +1918,7 @@ private fun SideListMediaCard(
                 else colors.bgElevated
             )
             .border(1.dp, if (isPlaying) colors.primaryBlue else colors.border, RoundedCornerShape(10.dp))
+            .clickable(onClick = onPlayVideo)
             .padding(10.dp)
     ) {
         Row(
@@ -1600,21 +1947,22 @@ private fun SideListMediaCard(
         )
 
         val sub = listOfNotNull(
-            if (item.isLocal) "📁 Lokální (${item.ext})" else item.channel.takeIf { it.isNotBlank() },
+            if (item.isLocal) "Lokální (${item.ext})" else item.channel.takeIf { it.isNotBlank() },
             item.durationString.takeIf { it.isNotBlank() },
             subtitleExtra?.takeIf { it.isNotBlank() }
         ).joinToString(" • ")
 
         if (sub.isNotBlank()) {
             Spacer(Modifier.height(2.dp))
-            Text(sub, color = colors.textSecondary, fontSize = 11.sp)
+            Text(sub, color = colors.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
 
         Spacer(Modifier.height(8.dp))
 
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Button(
                 onClick = onPlayVideo,
@@ -1623,70 +1971,69 @@ private fun SideListMediaCard(
                     contentColor = Color.White
                 ),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier.height(30.dp)
+                modifier = Modifier.height(32.dp)
             ) {
-                Text("▶ Přehrát", fontSize = 11.sp, color = Color.White)
+                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Přehrát", fontSize = 11.sp, color = Color.White)
             }
+
+            Spacer(Modifier.weight(1f))
+
             if (onPlayAudio != null) {
-                OutlinedButton(
-                    onClick = onPlayAudio,
-                    border = BorderStroke(1.dp, colors.border),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.height(30.dp)
-                ) {
-                    Text("🎵 Zvuk", fontSize = 11.sp, color = colors.textPrimary)
-                }
+                CompactCardIconAction(
+                    icon = Icons.Default.Headphones,
+                    contentDescription = "Přehrát zvuk",
+                    tint = colors.textPrimary,
+                    borderColor = colors.border,
+                    containerColor = colors.bgSurface,
+                    sizeDp = 32,
+                    onClick = onPlayAudio
+                )
             }
             if (onAddQueue != null) {
-                OutlinedButton(
-                    onClick = onAddQueue,
-                    border = BorderStroke(1.dp, colors.border),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.height(30.dp)
-                ) {
-                    Text("➕ Fronta", fontSize = 11.sp, color = colors.textPrimary)
-                }
+                CompactCardIconAction(
+                    icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                    contentDescription = "Přidat do fronty",
+                    tint = colors.textPrimary,
+                    borderColor = colors.border,
+                    containerColor = colors.bgSurface,
+                    sizeDp = 32,
+                    onClick = onAddQueue
+                )
             }
             if (onToggleFav != null) {
-                OutlinedButton(
-                    onClick = onToggleFav,
-                    border = BorderStroke(1.dp, colors.border),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier.height(30.dp)
-                ) {
-                    Text(
-                        if (isFavorite) "⭐" else "☆",
-                        fontSize = 12.sp,
-                        color = if (isFavorite) colors.goldStar else colors.textPrimary
-                    )
-                }
+                CompactCardIconAction(
+                    icon = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                    contentDescription = "Oblíbené",
+                    tint = if (isFavorite) colors.goldStar else colors.textPrimary,
+                    borderColor = if (isFavorite) colors.goldStar.copy(alpha = 0.6f) else colors.border,
+                    containerColor = colors.bgSurface,
+                    sizeDp = 32,
+                    onClick = onToggleFav
+                )
             }
             if (onShare != null) {
-                OutlinedButton(
-                    onClick = onShare,
-                    border = BorderStroke(1.dp, colors.border),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.height(30.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Share,
-                        contentDescription = null,
-                        tint = colors.textPrimary,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text("Sdílet", fontSize = 11.sp, color = colors.textPrimary)
-                }
+                CompactCardIconAction(
+                    icon = Icons.Default.Share,
+                    contentDescription = "Sdílet",
+                    tint = colors.textPrimary,
+                    borderColor = colors.border,
+                    containerColor = colors.bgSurface,
+                    sizeDp = 32,
+                    onClick = onShare
+                )
             }
             if (onDownload != null) {
-                OutlinedButton(
-                    onClick = onDownload,
-                    border = BorderStroke(1.dp, colors.border),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.height(30.dp)
-                ) {
-                    Text("⬇ Stáhnout", fontSize = 11.sp, color = colors.textPrimary)
-                }
+                CompactCardIconAction(
+                    icon = Icons.Default.Download,
+                    contentDescription = "Stáhnout",
+                    tint = colors.accentRed,
+                    borderColor = colors.accentRed.copy(alpha = 0.45f),
+                    containerColor = colors.accentRed.copy(alpha = if (colors.isDark) 0.14f else 0.10f),
+                    sizeDp = 32,
+                    onClick = onDownload
+                )
             }
         }
     }
@@ -1756,13 +2103,14 @@ private fun DownloadJobCard(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 modifier = Modifier.height(32.dp)
             ) {
-                Text("▶ Přehrát stažený soubor", fontSize = 11.sp, color = Color.White)
+                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Přehrát stažený soubor", fontSize = 11.sp, color = Color.White)
             }
         }
     }
 }
 
-@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LibraryFileCard(
     file: LocalMediaFile,
@@ -1778,6 +2126,7 @@ private fun LibraryFileCard(
             .clip(RoundedCornerShape(10.dp))
             .background(colors.bgElevated)
             .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+            .clickable(onClick = onPlay)
             .padding(10.dp)
     ) {
         Row(
@@ -1785,15 +2134,26 @@ private fun LibraryFileCard(
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                "${if (file.isAudio) "🎵" else "🎬"} ${file.name}",
-                color = colors.textPrimary,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
-            )
+            ) {
+                Icon(
+                    imageVector = if (file.isAudio) Icons.Default.MusicNote else Icons.Default.Movie,
+                    contentDescription = null,
+                    tint = colors.primaryBlue,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    file.name,
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             IconButton(onClick = onDelete, modifier = Modifier.size(26.dp)) {
                 Icon(Icons.Default.Delete, contentDescription = "Smazat", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
             }
@@ -1801,9 +2161,10 @@ private fun LibraryFileCard(
         Spacer(Modifier.height(2.dp))
         Text("${file.ext} • ${formatBytes(file.sizeBytes)}", color = colors.textSecondary, fontSize = 11.sp)
         Spacer(Modifier.height(8.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Button(
                 onClick = onPlay,
@@ -1814,7 +2175,9 @@ private fun LibraryFileCard(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 modifier = Modifier.height(32.dp)
             ) {
-                Text("▶ Přehrát", fontSize = 11.sp, color = Color.White)
+                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Přehrát", fontSize = 11.sp, color = Color.White)
             }
             OutlinedButton(
                 onClick = onOpenFfmpeg,
@@ -1822,18 +2185,20 @@ private fun LibraryFileCard(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 modifier = Modifier.height(32.dp)
             ) {
-                Text("⚙ FFmpeg", fontSize = 11.sp, color = colors.textPrimary)
-            }
-            OutlinedButton(
-                onClick = onShare,
-                border = BorderStroke(1.dp, colors.border),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                modifier = Modifier.height(32.dp)
-            ) {
-                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp), tint = colors.textPrimary)
+                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(14.dp), tint = colors.textPrimary)
                 Spacer(Modifier.width(4.dp))
-                Text("Sdílet", fontSize = 11.sp, color = colors.textPrimary)
+                Text("FFmpeg", fontSize = 11.sp, color = colors.textPrimary)
             }
+            Spacer(Modifier.weight(1f))
+            CompactCardIconAction(
+                icon = Icons.Default.Share,
+                contentDescription = "Sdílet",
+                tint = colors.textPrimary,
+                borderColor = colors.border,
+                containerColor = colors.bgSurface,
+                sizeDp = 32,
+                onClick = onShare
+            )
         }
     }
 }
@@ -1866,7 +2231,7 @@ private fun SearchOptionsStrip(
                 selected = selected,
                 onClick = { onSelectSource(source) },
                 label = {
-                    Text(source.label, fontSize = 11.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                    Text(source.shortLabel, fontSize = 11.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
                 },
                 colors = FilterChipDefaults.filterChipColors(
                     containerColor = colors.bgSurface,
@@ -1897,7 +2262,7 @@ private fun SearchOptionsStrip(
             },
             label = {
                 Text(
-                    if (smartEnabled) "Chytré: ZAP" else "Chytré: VYP",
+                    "Chytré",
                     fontSize = 11.sp,
                     fontWeight = if (smartEnabled) FontWeight.SemiBold else FontWeight.Normal
                 )
@@ -2008,13 +2373,13 @@ private fun PlatformFilterRow(
         val options = buildList {
             add(ResultPlatformFilter.ALL to "Vše ($totalCount)")
             if (ytmCount > 0 || selected == ResultPlatformFilter.YOUTUBE_MUSIC) {
-                add(ResultPlatformFilter.YOUTUBE_MUSIC to "🎧 YT Music ($ytmCount)")
+                add(ResultPlatformFilter.YOUTUBE_MUSIC to "YT Music ($ytmCount)")
             }
             if (ytCount > 0 || selected == ResultPlatformFilter.YOUTUBE) {
-                add(ResultPlatformFilter.YOUTUBE to "▶ YouTube ($ytCount)")
+                add(ResultPlatformFilter.YOUTUBE to "YouTube ($ytCount)")
             }
             if (otherCount > 0 || selected == ResultPlatformFilter.OTHER) {
-                add(ResultPlatformFilter.OTHER to "🌐 Web ($otherCount)")
+                add(ResultPlatformFilter.OTHER to "Web ($otherCount)")
             }
         }
         options.forEach { (filter, label) ->
@@ -2054,10 +2419,10 @@ private fun PlatformFilterRow(
 private fun SearchQuickTagsCard(onSelectTag: (String) -> Unit) {
     val colors = AppTheme.colors
     val tags = listOf(
-        "🎧 Klidná hudba bez slov" to "chci si pustit klidnou hudbu na soustředění bez slov",
-        "💪 Mix do fitka" to "energický mix do fitka na youtube music",
-        "🎸 Kabát na YT Music" to "najdi mi písničky od Kabát na youtube music",
-        "🌌 Vesmír CZ titulky" to "dokument o vesmíru 4k s českými titulky"
+        "Klidná hudba bez slov" to "chci si pustit klidnou hudbu na soustředění bez slov",
+        "Mix do fitka" to "energický mix do fitka na youtube music",
+        "Kabát na YT Music" to "najdi mi písničky od Kabát na youtube music",
+        "Vesmír CZ titulky" to "dokument o vesmíru 4k s českými titulky"
     )
     Column(
         modifier = Modifier
@@ -2071,7 +2436,8 @@ private fun SearchQuickTagsCard(onSelectTag: (String) -> Unit) {
         Text(
             "Hledejte přirozeným jazykem nebo vložte odkaz z YouTube či YouTube Music:",
             color = colors.textSecondary,
-            fontSize = 13.sp
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(12.dp))
         FlowRow(
@@ -2142,7 +2508,7 @@ private fun EmptyStateCard(message: String) {
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(message, color = colors.textSecondary, fontSize = 13.sp)
+        Text(message, color = colors.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
     }
 }
 
@@ -2228,7 +2594,12 @@ private fun PipPlayerSurface(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    Text("🎧", fontSize = 36.sp)
+                    Icon(
+                        imageVector = Icons.Default.Headphones,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(36.dp)
+                    )
                 }
             }
         }
