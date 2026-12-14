@@ -45,15 +45,23 @@ object ShareCastHelper {
     fun shareLocalFile(context: Context, filePath: String, isAudio: Boolean): Boolean {
         if (filePath.isBlank()) return false
         return try {
-            val file = File(filePath)
-            if (!file.exists() || !file.isFile) return false
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val uri: Uri
+            val subjectTitle: String
+            if (filePath.startsWith("content://", ignoreCase = true)) {
+                uri = Uri.parse(filePath)
+                subjectTitle = uri.lastPathSegment?.substringAfterLast('/') ?: "Médium"
+            } else {
+                val file = File(filePath)
+                if (!file.exists() || !file.isFile) return false
+                uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                subjectTitle = file.nameWithoutExtension
+            }
             val mimeType = if (isAudio) "audio/*" else "video/*"
-            val clip = ClipData.newUri(context.contentResolver, file.name, uri)
+            val clip = ClipData.newUri(context.contentResolver, subjectTitle, uri)
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
+                putExtra(Intent.EXTRA_SUBJECT, subjectTitle)
                 clipData = clip
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }

@@ -6,11 +6,14 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -135,13 +138,18 @@ import com.ffmpegplaydownloader.app.data.CookiesStatus
 import com.ffmpegplaydownloader.app.data.SearchPlan
 import com.ffmpegplaydownloader.app.model.DownloadJob
 import com.ffmpegplaydownloader.app.model.DownloadStatus
+import com.ffmpegplaydownloader.app.model.LibrarySection
 import com.ffmpegplaydownloader.app.model.LocalMediaFile
+import com.ffmpegplaydownloader.app.model.LocalMediaTypeFilter
+import com.ffmpegplaydownloader.app.model.LocalPlaylist
 import com.ffmpegplaydownloader.app.model.MainTab
 import com.ffmpegplaydownloader.app.model.MediaItem
 import com.ffmpegplaydownloader.app.model.MediaPlatform
 import com.ffmpegplaydownloader.app.model.ResultPlatformFilter
 import com.ffmpegplaydownloader.app.model.SearchSourceFilter
 import com.ffmpegplaydownloader.app.model.StreamMode
+import com.ffmpegplaydownloader.app.model.isLocalAudio
+import com.ffmpegplaydownloader.app.model.toMediaItem
 import com.ffmpegplaydownloader.app.player.PipHelper
 import com.ffmpegplaydownloader.app.ui.theme.AppTheme
 import com.ffmpegplaydownloader.app.viewmodel.MainUiState
@@ -165,10 +173,53 @@ fun MainScreen(viewModel: MainViewModel) {
 
     var isPlayerExpanded by rememberSaveable { mutableStateOf(true) }
     var showClearHistoryConfirmDialog by remember { mutableStateOf(false) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var renamePlaylistTarget by remember { mutableStateOf<LocalPlaylist?>(null) }
+    var pendingAddFilesPlaylistId by remember { mutableStateOf<String?>(null) }
+
+    val pickLocalFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.onPickedLocalFiles(uris)
+        }
+    }
+
+    val pickLocalFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        uri?.let { viewModel.onPickedLocalFolder(it) }
+    }
+
+    val pickPlaylistFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let { viewModel.onPickedPlaylistFile(it) }
+    }
+
+    val addFilesToPlaylistLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        val targetPlaylistId = pendingAddFilesPlaylistId
+        pendingAddFilesPlaylistId = null
+        if (targetPlaylistId != null && uris.isNotEmpty()) {
+            viewModel.addPickedFilesToPlaylist(targetPlaylistId, uris)
+        }
+    }
+
+    val mediaPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        viewModel.refreshLibrary()
+    }
 
     LaunchedEffect(state.currentMedia?.id, state.currentMedia?.url, state.currentMedia?.localPath) {
-        if (state.currentMedia != null && state.selectedTab == MainTab.SEARCH) {
-            isPlayerExpanded = true
+        val media = state.currentMedia
+        if (media != null) {
+            val isVideoPlaying = !media.isLocalAudio() && (media.isLocal || state.streamMode != StreamMode.AUDIO_ONLY)
+            if (state.selectedTab == MainTab.SEARCH || isVideoPlaying) {
+                isPlayerExpanded = true
+            }
         }
     }
 
@@ -290,23 +341,23 @@ fun MainScreen(viewModel: MainViewModel) {
                 bottomBar = {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         val current = state.currentMedia
-                        if (current != null && (state.selectedTab != MainTab.SEARCH || !isPlayerExpanded)) {
+                        if (current != null && !isPlayerExpanded) {
                             CompactMiniPlayer(
                                 item = current,
                                 isPlaying = state.isPlaying,
                                 currentPositionMs = state.currentPositionMs,
                                 totalDurationMs = state.totalDurationMs,
                                 onTogglePlayPause = viewModel::togglePlayPause,
-                                onExpand = {
-                                    viewModel.selectTab(MainTab.SEARCH)
-                                    isPlayerExpanded = true
-                                }
+                                onExpand = { isPlayerExpanded = true }
                             )
                         }
                         BottomNavigationBar(
                             state = state,
                             activeDownloadCount = activeDownloadCount,
-                            onSelectTab = viewModel::selectTab
+                            onSelectTab = { tab ->
+                                isPlayerExpanded = false
+                                viewModel.selectTab(tab)
+                            }
                         )
                     }
                 }
@@ -558,7 +609,7 @@ fun MainScreen(viewModel: MainViewModel) {
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (state.currentMedia != null && state.selectedTab == MainTab.SEARCH && isPlayerExpanded) {
+                        if (state.currentMedia != null && isPlayerExpanded) {
                             item(key = "player_section") {
                                 PlayerSection(
                                     state = state,
@@ -778,15 +829,19 @@ fun MainScreen(viewModel: MainViewModel) {
                                     itemsIndexed(state.queue) { idx, item ->
                                         SideListMediaCard(
                                             item = item,
-                                            isPlaying = state.currentMedia?.url == item.url,
+                                            isPlaying = isSameMedia(state.currentMedia, item),
                                             isFavorite = viewModel.isFavorite(item),
                                             subtitleExtra = null,
-                                            onPlayVideo = { viewModel.playMedia(item) },
-                                            onPlayAudio = { viewModel.playMedia(item, StreamMode.AUDIO_ONLY) },
+                                            onPlayVideo = { viewModel.playMedia(item, if (item.isLocal) null else StreamMode.FAST_VIDEO) },
+                                            onPlayAudio = if (item.isLocal) null else {
+                                                { viewModel.playMedia(item, StreamMode.AUDIO_ONLY) }
+                                            },
                                             onAddQueue = null,
                                             onToggleFav = { viewModel.toggleFavorite(item) },
                                             onShare = { viewModel.openShareModal(item) },
-                                            onDownload = { viewModel.openDownloadModal(item) },
+                                            onDownload = if (item.isLocal) null else {
+                                                { viewModel.openDownloadModal(item) }
+                                            },
                                             onRemove = { viewModel.removeFromQueue(idx) }
                                         )
                                     }
@@ -842,15 +897,19 @@ fun MainScreen(viewModel: MainViewModel) {
                                     itemsIndexed(state.favorites) { _, item ->
                                         SideListMediaCard(
                                             item = item,
-                                            isPlaying = state.currentMedia?.url == item.url,
+                                            isPlaying = isSameMedia(state.currentMedia, item),
                                             isFavorite = true,
                                             subtitleExtra = null,
-                                            onPlayVideo = { viewModel.playMedia(item, StreamMode.FAST_VIDEO) },
-                                            onPlayAudio = { viewModel.playMedia(item, StreamMode.AUDIO_ONLY) },
+                                            onPlayVideo = { viewModel.playMedia(item, if (item.isLocal) null else StreamMode.FAST_VIDEO) },
+                                            onPlayAudio = if (item.isLocal) null else {
+                                                { viewModel.playMedia(item, StreamMode.AUDIO_ONLY) }
+                                            },
                                             onAddQueue = { viewModel.addToQueue(item) },
                                             onToggleFav = { viewModel.toggleFavorite(item) },
                                             onShare = { viewModel.openShareModal(item) },
-                                            onDownload = { viewModel.openDownloadModal(item) },
+                                            onDownload = if (item.isLocal) null else {
+                                                { viewModel.openDownloadModal(item) }
+                                            },
                                             onRemove = { viewModel.toggleFavorite(item) }
                                         )
                                     }
@@ -895,26 +954,17 @@ fun MainScreen(viewModel: MainViewModel) {
                                     item { EmptyStateCard("Historie přehrávání je zatím prázdná.") }
                                 } else {
                                     itemsIndexed(state.history) { idx, item ->
-                                        val isCurrent = if (item.isLocal) {
-                                            state.currentMedia?.localPath == item.localPath
-                                        } else {
-                                            state.currentMedia?.url == item.url
-                                        }
                                         SideListMediaCard(
                                             item = item,
-                                            isPlaying = isCurrent,
+                                            isPlaying = isSameMedia(state.currentMedia, item),
                                             isFavorite = viewModel.isFavorite(item),
                                             subtitleExtra = formatPlayedAt(item.playedAt),
                                             onPlayVideo = { viewModel.playMedia(item, if (item.isLocal) null else StreamMode.FAST_VIDEO) },
                                             onPlayAudio = if (item.isLocal) null else {
                                                 { viewModel.playMedia(item, StreamMode.AUDIO_ONLY) }
                                             },
-                                            onAddQueue = if (item.isLocal) null else {
-                                                { viewModel.addToQueue(item) }
-                                            },
-                                            onToggleFav = if (item.isLocal) null else {
-                                                { viewModel.toggleFavorite(item) }
-                                            },
+                                            onAddQueue = { viewModel.addToQueue(item) },
+                                            onToggleFav = { viewModel.toggleFavorite(item) },
                                             onShare = { viewModel.openShareModal(item) },
                                             onDownload = if (item.isLocal) null else {
                                                 { viewModel.openDownloadModal(item) }
@@ -956,54 +1006,427 @@ fun MainScreen(viewModel: MainViewModel) {
                             }
 
                             MainTab.LIBRARY -> {
-                                item {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        SectionHeader("Stažené soubory", "${state.libraryFiles.size}")
-                                        OutlinedButton(
-                                            onClick = viewModel::refreshLibrary,
-                                            border = BorderStroke(1.dp, colors.border),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            modifier = Modifier.height(34.dp)
+                                val allFolders = state.savedSafFolders + state.deviceFolders
+                                val hasDevicePerm = hasDeviceMediaPermission(context)
+
+                                item(key = "library_header") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                Icons.Default.Refresh,
-                                                contentDescription = null,
-                                                tint = colors.textPrimary,
-                                                modifier = Modifier.size(16.dp)
+                                            SectionHeader(
+                                                "Knihovna",
+                                                "${state.deviceMediaFiles.size + state.libraryFiles.size}"
                                             )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Obnovit", fontSize = 12.sp, color = colors.textPrimary)
+                                            OutlinedButton(
+                                                onClick = viewModel::refreshLibrary,
+                                                border = BorderStroke(1.dp, colors.border),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.height(34.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Refresh,
+                                                    contentDescription = null,
+                                                    tint = colors.textPrimary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Obnovit", fontSize = 12.sp, color = colors.textPrimary)
+                                            }
                                         }
-                                    }
-                                }
-                                if (state.libraryFiles.isEmpty()) {
-                                    item { EmptyStateCard("Ve složce Downloads/FFMPEGplaydownloader zatím nic není.") }
-                                } else {
-                                    items(state.libraryFiles, key = { it.path }) { file ->
-                                        LibraryFileCard(
-                                            file = file,
-                                            onPlay = { viewModel.playLocalFile(file) },
-                                            onOpenFfmpeg = { viewModel.openLocalFfmpegDialog(file) },
-                                            onShare = {
-                                                viewModel.openShareModal(
-                                                    MediaItem(
-                                                        id = file.path,
-                                                        title = file.name,
-                                                        url = "",
-                                                        extractor = "Lokální",
-                                                        platform = MediaPlatform.LOCAL,
-                                                        isLocal = true,
-                                                        localPath = file.path,
-                                                        ext = file.ext
+
+                                        LibraryQuickActionsBar(
+                                            onPickFiles = {
+                                                pickLocalFilesLauncher.launch(arrayOf("audio/*", "video/*"))
+                                            },
+                                            onPickFolder = {
+                                                pickLocalFolderLauncher.launch(null)
+                                            },
+                                            onImportPlaylist = {
+                                                pickPlaylistFileLauncher.launch(
+                                                    arrayOf(
+                                                        "audio/x-mpegurl",
+                                                        "audio/mpegurl",
+                                                        "application/vnd.apple.mpegurl",
+                                                        "audio/x-scpls",
+                                                        "*/*"
                                                     )
                                                 )
                                             },
-                                            onDelete = { viewModel.deleteLocalFile(file) }
+                                            onCreatePlaylist = { showCreatePlaylistDialog = true }
                                         )
+
+                                        LibrarySectionChips(
+                                            selected = state.selectedLibrarySection,
+                                            deviceCount = state.deviceMediaFiles.size,
+                                            folderCount = allFolders.size,
+                                            playlistCount = state.localPlaylists.size,
+                                            downloadedCount = state.libraryFiles.size,
+                                            onSelect = viewModel::selectLibrarySection
+                                        )
+                                    }
+                                }
+
+                                when (state.selectedLibrarySection) {
+                                    LibrarySection.DEVICE_FILES -> {
+                                        val q = state.librarySearchQuery.trim()
+                                        val filteredFiles = state.deviceMediaFiles.filter { file ->
+                                            val matchesType = when (state.libraryMediaTypeFilter) {
+                                                LocalMediaTypeFilter.ALL -> true
+                                                LocalMediaTypeFilter.AUDIO -> file.isAudio
+                                                LocalMediaTypeFilter.VIDEO -> !file.isAudio
+                                            }
+                                            val matchesQuery = q.isEmpty() ||
+                                                file.name.contains(q, ignoreCase = true) ||
+                                                file.folderName.contains(q, ignoreCase = true)
+                                            matchesType && matchesQuery
+                                        }
+
+                                        item(key = "library_device_filters") {
+                                            LibraryFilterControls(
+                                                query = state.librarySearchQuery,
+                                                mediaTypeFilter = state.libraryMediaTypeFilter,
+                                                onQueryChange = viewModel::updateLibrarySearchQuery,
+                                                onClearQuery = { viewModel.updateLibrarySearchQuery("") },
+                                                onSelectType = viewModel::setLibraryMediaTypeFilter
+                                            )
+                                        }
+
+                                        if (!hasDevicePerm && state.deviceMediaFiles.isEmpty()) {
+                                            item {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(colors.bgSurface)
+                                                        .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                                                        .padding(18.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    Text(
+                                                        "Pro automatické načtení hudby a videí z telefonu povolte přístup k médiím, nebo vyberte soubory ručně.",
+                                                        color = colors.textSecondary,
+                                                        fontSize = 13.sp,
+                                                        textAlign = TextAlign.Center
+                                                    )
+                                                    Button(
+                                                        onClick = {
+                                                            mediaPermissionLauncher.launch(requiredMediaPermissions())
+                                                        },
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = colors.primaryBlue,
+                                                            contentColor = Color.White
+                                                        )
+                                                    ) {
+                                                        Text("Povolit přístup k médiím", fontSize = 12.sp)
+                                                    }
+                                                }
+                                            }
+                                        } else if (state.isScanningDeviceMedia && state.deviceMediaFiles.isEmpty()) {
+                                            item { LoadingCard("Skenuji média v telefonu...") }
+                                        } else if (filteredFiles.isEmpty()) {
+                                            item {
+                                                EmptyStateCard(
+                                                    if (state.deviceMediaFiles.isEmpty()) {
+                                                        "V telefonu nebyla nalezena žádná média. Můžete vybrat soubory nebo složku ručně."
+                                                    } else {
+                                                        "Zadanému filtru neodpovídá žádný soubor."
+                                                    }
+                                                )
+                                            }
+                                        } else {
+                                            if (filteredFiles.size > 1) {
+                                                item(key = "library_device_bulk_actions") {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Button(
+                                                            onClick = {
+                                                                viewModel.playLocalFiles(
+                                                                    files = filteredFiles,
+                                                                    startIndex = 0,
+                                                                    shuffle = false,
+                                                                    sourceLabel = "Soubory z telefonu"
+                                                                )
+                                                            },
+                                                            colors = ButtonDefaults.buttonColors(
+                                                                containerColor = colors.primaryBlue,
+                                                                contentColor = Color.White
+                                                            ),
+                                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                            modifier = Modifier.height(34.dp)
+                                                        ) {
+                                                            Text("Přehrát vše (${filteredFiles.size})", fontSize = 12.sp)
+                                                        }
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                viewModel.playLocalFiles(
+                                                                    files = filteredFiles,
+                                                                    shuffle = true,
+                                                                    sourceLabel = "Náhodně"
+                                                                )
+                                                            },
+                                                            border = BorderStroke(1.dp, colors.border),
+                                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                            modifier = Modifier.height(34.dp)
+                                                        ) {
+                                                            Text("Náhodně", fontSize = 12.sp, color = colors.textPrimary)
+                                                        }
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                viewModel.addLocalFilesToQueue(
+                                                                    files = filteredFiles,
+                                                                    sourceLabel = "Knihovna"
+                                                                )
+                                                            },
+                                                            border = BorderStroke(1.dp, colors.border),
+                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                            modifier = Modifier.height(34.dp)
+                                                        ) {
+                                                            Text("Do fronty", fontSize = 12.sp, color = colors.textPrimary)
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            itemsIndexed(filteredFiles, key = { _, file -> file.path }) { idx, file ->
+                                                val mediaItem = file.toMediaItem()
+                                                DeviceMediaFileCard(
+                                                    file = file,
+                                                    isPlaying = isSameMedia(state.currentMedia, mediaItem),
+                                                    isFavorite = viewModel.isFavorite(mediaItem),
+                                                    onPlay = {
+                                                        viewModel.playLocalFiles(
+                                                            files = filteredFiles,
+                                                            startIndex = idx,
+                                                            shuffle = false,
+                                                            sourceLabel = "Soubory z telefonu"
+                                                        )
+                                                    },
+                                                    onAddToQueue = { viewModel.addToQueue(mediaItem) },
+                                                    onAddToPlaylist = { viewModel.openAddToPlaylistDialog(listOf(mediaItem)) },
+                                                    onToggleFav = { viewModel.toggleFavorite(mediaItem) },
+                                                    onShare = { viewModel.openShareModal(mediaItem) }
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    LibrarySection.FOLDERS -> {
+                                        val openedFolder = state.openedFolderId?.let { id ->
+                                            allFolders.find { it.id == id }
+                                        }
+                                        if (openedFolder != null) {
+                                            item(key = "folder_detail_header") {
+                                                FolderDetailHeader(
+                                                    folder = openedFolder,
+                                                    onBack = { viewModel.openFolder(null) },
+                                                    onPlayAll = {
+                                                        viewModel.playLocalFiles(
+                                                            files = openedFolder.items,
+                                                            startIndex = 0,
+                                                            shuffle = false,
+                                                            sourceLabel = openedFolder.name
+                                                        )
+                                                    },
+                                                    onShuffle = {
+                                                        viewModel.playLocalFiles(
+                                                            files = openedFolder.items,
+                                                            shuffle = true,
+                                                            sourceLabel = openedFolder.name
+                                                        )
+                                                    },
+                                                    onAddToQueue = {
+                                                        viewModel.addLocalFilesToQueue(
+                                                            files = openedFolder.items,
+                                                            sourceLabel = openedFolder.name
+                                                        )
+                                                    },
+                                                    onSaveAsPlaylist = {
+                                                        viewModel.openAddToPlaylistDialog(
+                                                            openedFolder.items.map { it.toMediaItem() }
+                                                        )
+                                                    }
+                                                )
+                                            }
+                                            if (openedFolder.items.isEmpty()) {
+                                                item { EmptyStateCard("Tato složka neobsahuje žádná média.") }
+                                            } else {
+                                                itemsIndexed(
+                                                    openedFolder.items,
+                                                    key = { _, file -> "${openedFolder.id}_${file.path}" }
+                                                ) { idx, file ->
+                                                    val mediaItem = file.toMediaItem()
+                                                    DeviceMediaFileCard(
+                                                        file = file,
+                                                        isPlaying = isSameMedia(state.currentMedia, mediaItem),
+                                                        isFavorite = viewModel.isFavorite(mediaItem),
+                                                        onPlay = {
+                                                            viewModel.playLocalFiles(
+                                                                files = openedFolder.items,
+                                                                startIndex = idx,
+                                                                shuffle = false,
+                                                                sourceLabel = openedFolder.name
+                                                            )
+                                                        },
+                                                        onAddToQueue = { viewModel.addToQueue(mediaItem) },
+                                                        onAddToPlaylist = { viewModel.openAddToPlaylistDialog(listOf(mediaItem)) },
+                                                        onToggleFav = { viewModel.toggleFavorite(mediaItem) },
+                                                        onShare = { viewModel.openShareModal(mediaItem) }
+                                                    )
+                                                }
+                                            }
+                                        } else if (allFolders.isEmpty()) {
+                                            item {
+                                                EmptyStateCard(
+                                                    if (!hasDevicePerm) {
+                                                        "Žádné složky. Klepněte na 'Přidat složku' nebo povolte přístup k médiím."
+                                                    } else {
+                                                        "Žádné složky s médii nebyly nalezeny. Klepněte na 'Přidat složku'."
+                                                    }
+                                                )
+                                            }
+                                        } else {
+                                            items(allFolders, key = { it.id }) { folder ->
+                                                LocalFolderCard(
+                                                    folder = folder,
+                                                    onOpen = { viewModel.openFolder(folder.id) },
+                                                    onPlayAll = {
+                                                        viewModel.playLocalFiles(
+                                                            files = folder.items,
+                                                            startIndex = 0,
+                                                            shuffle = false,
+                                                            sourceLabel = folder.name
+                                                        )
+                                                    },
+                                                    onShuffle = {
+                                                        viewModel.playLocalFiles(
+                                                            files = folder.items,
+                                                            shuffle = true,
+                                                            sourceLabel = folder.name
+                                                        )
+                                                    },
+                                                    onAddToQueue = {
+                                                        viewModel.addLocalFilesToQueue(
+                                                            files = folder.items,
+                                                            sourceLabel = folder.name
+                                                        )
+                                                    },
+                                                    onSaveAsPlaylist = {
+                                                        viewModel.openAddToPlaylistDialog(
+                                                            folder.items.map { it.toMediaItem() }
+                                                        )
+                                                    },
+                                                    onRemoveSafFolder = if (folder.treeUri != null) {
+                                                        { viewModel.removeSavedSafFolder(folder.id) }
+                                                    } else {
+                                                        null
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    LibrarySection.PLAYLISTS -> {
+                                        val openedPlaylist = state.openedPlaylistId?.let { id ->
+                                            state.localPlaylists.find { it.id == id }
+                                        }
+                                        if (openedPlaylist != null) {
+                                            item(key = "playlist_detail_header") {
+                                                PlaylistDetailHeader(
+                                                    playlist = openedPlaylist,
+                                                    onBack = { viewModel.openPlaylist(null) },
+                                                    onPlayAll = {
+                                                        viewModel.playPlaylist(openedPlaylist, startIndex = 0, shuffle = false)
+                                                    },
+                                                    onShuffle = {
+                                                        viewModel.playPlaylist(openedPlaylist, shuffle = true)
+                                                    },
+                                                    onAddToQueue = { viewModel.addPlaylistToQueue(openedPlaylist) },
+                                                    onAddFiles = {
+                                                        pendingAddFilesPlaylistId = openedPlaylist.id
+                                                        addFilesToPlaylistLauncher.launch(arrayOf("audio/*", "video/*"))
+                                                    },
+                                                    onRename = { renamePlaylistTarget = openedPlaylist }
+                                                )
+                                            }
+                                            if (openedPlaylist.items.isEmpty()) {
+                                                item {
+                                                    EmptyStateCard("Playlist je prázdný. Přidejte soubory tlačítkem výše nebo z knihovny.")
+                                                }
+                                            } else {
+                                                itemsIndexed(openedPlaylist.items) { idx, item ->
+                                                    SideListMediaCard(
+                                                        item = item,
+                                                        isPlaying = isSameMedia(state.currentMedia, item),
+                                                        isFavorite = viewModel.isFavorite(item),
+                                                        subtitleExtra = null,
+                                                        onPlayVideo = {
+                                                            viewModel.playPlaylist(
+                                                                openedPlaylist,
+                                                                startIndex = idx,
+                                                                shuffle = false
+                                                            )
+                                                        },
+                                                        onPlayAudio = if (item.isLocal) null else {
+                                                            { viewModel.playMedia(item, StreamMode.AUDIO_ONLY) }
+                                                        },
+                                                        onAddQueue = { viewModel.addToQueue(item) },
+                                                        onToggleFav = { viewModel.toggleFavorite(item) },
+                                                        onShare = { viewModel.openShareModal(item) },
+                                                        onDownload = if (item.isLocal) null else {
+                                                            { viewModel.openDownloadModal(item) }
+                                                        },
+                                                        onRemove = {
+                                                            viewModel.removeItemFromPlaylist(openedPlaylist.id, idx)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        } else if (state.localPlaylists.isEmpty()) {
+                                            item {
+                                                EmptyStateCard("Zatím nemáte žádný playlist. Vytvořte nový nebo naimportujte .m3u / .pls soubor.")
+                                            }
+                                        } else {
+                                            items(state.localPlaylists, key = { it.id }) { playlist ->
+                                                LocalPlaylistCard(
+                                                    playlist = playlist,
+                                                    onOpen = { viewModel.openPlaylist(playlist.id) },
+                                                    onPlayAll = {
+                                                        viewModel.playPlaylist(playlist, startIndex = 0, shuffle = false)
+                                                    },
+                                                    onShuffle = {
+                                                        viewModel.playPlaylist(playlist, shuffle = true)
+                                                    },
+                                                    onAddToQueue = { viewModel.addPlaylistToQueue(playlist) },
+                                                    onRename = { renamePlaylistTarget = playlist },
+                                                    onDelete = { viewModel.deletePlaylist(playlist.id) }
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    LibrarySection.DOWNLOADED -> {
+                                        if (state.libraryFiles.isEmpty()) {
+                                            item { EmptyStateCard("Ve složce Downloads/FFMPEGplaydownloader zatím nic není.") }
+                                        } else {
+                                            items(state.libraryFiles, key = { it.path }) { file ->
+                                                val mediaItem = file.toMediaItem()
+                                                LibraryFileCard(
+                                                    file = file,
+                                                    onPlay = { viewModel.playLocalFile(file) },
+                                                    onOpenFfmpeg = { viewModel.openLocalFfmpegDialog(file) },
+                                                    onAddToQueue = { viewModel.addToQueue(mediaItem) },
+                                                    onAddToPlaylist = { viewModel.openAddToPlaylistDialog(listOf(mediaItem)) },
+                                                    onShare = { viewModel.openShareModal(mediaItem) },
+                                                    onDelete = { viewModel.deleteLocalFile(file) }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1116,6 +1539,53 @@ fun MainScreen(viewModel: MainViewModel) {
             ReadmeDialog(
                 onDismiss = viewModel::closeReadmeDialog
             )
+        }
+
+        // Add to Playlist Dialog
+        if (!state.isInPipMode) {
+            state.addToPlaylistTarget?.let { targetItems ->
+                AddToPlaylistDialog(
+                    items = targetItems,
+                    playlists = state.localPlaylists,
+                    onSelectPlaylist = { playlist ->
+                        viewModel.addItemsToPlaylist(playlist.id, targetItems)
+                    },
+                    onCreateAndAdd = { name ->
+                        viewModel.createPlaylist(name, targetItems)
+                    },
+                    onDismiss = viewModel::closeAddToPlaylistDialog
+                )
+            }
+        }
+
+        // Create New Playlist Dialog
+        if (showCreatePlaylistDialog && !state.isInPipMode) {
+            PlaylistNameDialog(
+                title = "Nový playlist",
+                initialName = "",
+                confirmLabel = "Vytvořit",
+                onConfirm = { name ->
+                    showCreatePlaylistDialog = false
+                    viewModel.createPlaylist(name)
+                },
+                onDismiss = { showCreatePlaylistDialog = false }
+            )
+        }
+
+        // Rename Playlist Dialog
+        if (!state.isInPipMode) {
+            renamePlaylistTarget?.let { target ->
+                PlaylistNameDialog(
+                    title = "Přejmenovat playlist",
+                    initialName = target.name,
+                    confirmLabel = "Uložit",
+                    onConfirm = { newName ->
+                        renamePlaylistTarget = null
+                        viewModel.renamePlaylist(target.id, newName)
+                    },
+                    onDismiss = { renamePlaylistTarget = null }
+                )
+            }
         }
 
         // Clear History Confirmation Dialog
@@ -1622,7 +2092,7 @@ private fun BottomNavigationBar(
                     MainTab.FAVORITES -> state.favorites.size
                     MainTab.HISTORY -> state.history.size
                     MainTab.DOWNLOADS -> activeDownloadCount
-                    MainTab.LIBRARY -> state.libraryFiles.size
+                    MainTab.LIBRARY -> state.deviceMediaFiles.size + state.libraryFiles.size
                     MainTab.SEARCH -> 0
                 }
 
@@ -2116,6 +2586,8 @@ private fun LibraryFileCard(
     file: LocalMediaFile,
     onPlay: () -> Unit,
     onOpenFfmpeg: () -> Unit,
+    onAddToQueue: () -> Unit,
+    onAddToPlaylist: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -2190,6 +2662,24 @@ private fun LibraryFileCard(
                 Text("FFmpeg", fontSize = 11.sp, color = colors.textPrimary)
             }
             Spacer(Modifier.weight(1f))
+            CompactCardIconAction(
+                icon = Icons.AutoMirrored.Filled.QueueMusic,
+                contentDescription = "Přidat do fronty",
+                tint = colors.textPrimary,
+                borderColor = colors.border,
+                containerColor = colors.bgSurface,
+                sizeDp = 32,
+                onClick = onAddToQueue
+            )
+            CompactCardIconAction(
+                icon = Icons.AutoMirrored.Filled.PlaylistAdd,
+                contentDescription = "Přidat do playlistu",
+                tint = colors.textPrimary,
+                borderColor = colors.border,
+                containerColor = colors.bgSurface,
+                sizeDp = 32,
+                onClick = onAddToPlaylist
+            )
             CompactCardIconAction(
                 icon = Icons.Default.Share,
                 contentDescription = "Sdílet",
@@ -2579,7 +3069,7 @@ private fun PipPlayerSurface(
             modifier = Modifier.fillMaxSize()
         )
 
-        if (current != null && state.streamMode == StreamMode.AUDIO_ONLY && !current.isLocal) {
+        if (current != null && ((state.streamMode == StreamMode.AUDIO_ONLY && !current.isLocal) || current.isLocalAudio())) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2603,6 +3093,35 @@ private fun PipPlayerSurface(
                 }
             }
         }
+    }
+}
+
+private fun isSameMedia(a: MediaItem?, b: MediaItem): Boolean {
+    if (a == null) return false
+    return if (a.isLocal || b.isLocal) {
+        a.isLocal && b.isLocal && a.localPath == b.localPath
+    } else {
+        a.url == b.url
+    }
+}
+
+private fun requiredMediaPermissions(): Array<String> {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        arrayOf(
+            Manifest.permission.READ_MEDIA_AUDIO,
+            Manifest.permission.READ_MEDIA_VIDEO
+        )
+    } else {
+        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+}
+
+private fun hasDeviceMediaPermission(context: Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+    } else {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
     }
 }
 

@@ -186,14 +186,90 @@ data class DownloadJob(
     val outputFileName: String? = null
 )
 
+val LOCAL_AUDIO_EXTENSIONS = setOf(
+    "mp3", "flac", "wav", "m4a", "opus", "ogg", "aac", "wma", "amr", "aiff", "alac", "mid", "midi"
+)
+
+val LOCAL_VIDEO_EXTENSIONS = setOf(
+    "mp4", "mkv", "webm", "avi", "mov", "3gp", "m4v", "ts", "flv", "wmv", "mpeg", "mpg"
+)
+
+fun MediaItem.isLocalAudio(): Boolean =
+    isLocal && ext.lowercase() in LOCAL_AUDIO_EXTENSIONS
+
+private fun formatLocalDuration(sec: Long): String {
+    if (sec <= 0L) return ""
+    val s = sec % 60
+    val m = (sec / 60) % 60
+    val h = sec / 3600
+    return if (h > 0) {
+        String.format("%d:%02d:%02d", h, m, s)
+    } else {
+        String.format("%d:%02d", m, s)
+    }
+}
+
 data class LocalMediaFile(
     val name: String,
     val path: String,
-    val sizeBytes: Long,
-    val lastModified: Long,
-    val ext: String,
-    val isAudio: Boolean
+    val sizeBytes: Long = 0L,
+    val lastModified: Long = 0L,
+    val ext: String = "",
+    val isAudio: Boolean = false,
+    val durationMs: Long = 0L,
+    val folderName: String = "",
+    val isContentUri: Boolean = false
 )
+
+fun LocalMediaFile.toMediaItem(): MediaItem {
+    val sec = (durationMs / 1000L).coerceAtLeast(0L)
+    val displayTitle = name.substringBeforeLast('.').ifBlank { name }
+    return MediaItem(
+        id = path,
+        title = displayTitle,
+        url = "",
+        channel = folderName.ifBlank { "Lokální knihovna" },
+        durationSec = sec,
+        durationString = formatLocalDuration(sec),
+        extractor = "Lokální",
+        platform = MediaPlatform.LOCAL,
+        contentKind = if (isAudio) "Audio" else "Video",
+        isLocal = true,
+        localPath = path,
+        ext = ext
+    )
+}
+
+data class LocalMediaFolder(
+    val id: String,
+    val name: String,
+    val pathLabel: String,
+    val itemCount: Int,
+    val audioCount: Int,
+    val videoCount: Int,
+    val treeUri: String? = null,
+    val items: List<LocalMediaFile> = emptyList()
+)
+
+data class LocalPlaylist(
+    val id: String,
+    val name: String,
+    val items: List<MediaItem> = emptyList(),
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+enum class LibrarySection(val label: String) {
+    DEVICE_FILES("Soubory"),
+    FOLDERS("Složky"),
+    PLAYLISTS("Playlisty"),
+    DOWNLOADED("Stažené")
+}
+
+enum class LocalMediaTypeFilter(val label: String) {
+    ALL("Vše"),
+    AUDIO("Hudba"),
+    VIDEO("Video")
+}
 
 data class PlaybackExtrasState(
     val playbackSpeed: Float = 1.0f,

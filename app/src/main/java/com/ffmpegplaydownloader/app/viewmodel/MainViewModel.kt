@@ -10,6 +10,7 @@ import com.ffmpegplaydownloader.app.data.CookiesRepository
 import com.ffmpegplaydownloader.app.data.CookiesStatus
 import com.ffmpegplaydownloader.app.data.LocalFfmpegAction
 import com.ffmpegplaydownloader.app.data.LocalFfmpegProcessor
+import com.ffmpegplaydownloader.app.data.LocalMediaRepository
 import com.ffmpegplaydownloader.app.data.NaturalLanguageSearchEngine
 import com.ffmpegplaydownloader.app.data.PersistenceRepository
 import com.ffmpegplaydownloader.app.data.SearchPlan
@@ -21,8 +22,12 @@ import com.ffmpegplaydownloader.app.model.DownloadStatus
 import com.ffmpegplaydownloader.app.model.EqualizerBand
 import com.ffmpegplaydownloader.app.model.EqualizerPreset
 import com.ffmpegplaydownloader.app.model.EqualizerState
+import com.ffmpegplaydownloader.app.model.LibrarySection
 import com.ffmpegplaydownloader.app.model.LocalFfmpegJobState
 import com.ffmpegplaydownloader.app.model.LocalMediaFile
+import com.ffmpegplaydownloader.app.model.LocalMediaFolder
+import com.ffmpegplaydownloader.app.model.LocalMediaTypeFilter
+import com.ffmpegplaydownloader.app.model.LocalPlaylist
 import com.ffmpegplaydownloader.app.model.MainTab
 import com.ffmpegplaydownloader.app.model.MediaItem
 import com.ffmpegplaydownloader.app.model.MediaPlatform
@@ -32,6 +37,8 @@ import com.ffmpegplaydownloader.app.model.ResultPlatformFilter
 import com.ffmpegplaydownloader.app.model.SearchSourceFilter
 import com.ffmpegplaydownloader.app.model.StreamMode
 import com.ffmpegplaydownloader.app.model.SubtitleInfo
+import com.ffmpegplaydownloader.app.model.isLocalAudio
+import com.ffmpegplaydownloader.app.model.toMediaItem
 import com.ffmpegplaydownloader.app.player.MediaPlayerController
 import com.ffmpegplaydownloader.app.player.RepeatModeOption
 import com.ffmpegplaydownloader.app.player.ResumePositionStore
@@ -98,6 +105,17 @@ data class MainUiState(
     val history: List<MediaItem> = emptyList(),
     val downloads: List<DownloadJob> = emptyList(),
     val libraryFiles: List<LocalMediaFile> = emptyList(),
+    val selectedLibrarySection: LibrarySection = LibrarySection.DEVICE_FILES,
+    val libraryMediaTypeFilter: LocalMediaTypeFilter = LocalMediaTypeFilter.ALL,
+    val librarySearchQuery: String = "",
+    val isScanningDeviceMedia: Boolean = false,
+    val deviceMediaFiles: List<LocalMediaFile> = emptyList(),
+    val deviceFolders: List<LocalMediaFolder> = emptyList(),
+    val savedSafFolders: List<LocalMediaFolder> = emptyList(),
+    val openedFolderId: String? = null,
+    val localPlaylists: List<LocalPlaylist> = emptyList(),
+    val openedPlaylistId: String? = null,
+    val addToPlaylistTarget: List<MediaItem>? = null,
     val downloadModalTarget: MediaItem? = null,
     val shareModalTarget: MediaItem? = null,
     val shareResolvedVideoUrl: String? = null,
@@ -118,6 +136,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val persistenceRepo = PersistenceRepository(application)
     private val resumePositionStore = ResumePositionStore(application)
     private val localFfmpegProcessor = LocalFfmpegProcessor(application, ytDlpRepo)
+    private val localMediaRepo = LocalMediaRepository(application)
 
     private var sleepTimerJob: Job? = null
     private var localFfmpegCoroutineJob: Job? = null
@@ -190,6 +209,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 queue = persistenceRepo.loadQueue(),
                 favorites = persistenceRepo.loadFavorites(),
                 history = persistenceRepo.loadHistory(),
+                localPlaylists = persistenceRepo.loadLocalPlaylists(),
                 equalizerState = eq,
                 audioFilter = filterMode,
                 cookiesStatus = cookiesRepo.getStatus()
@@ -757,6 +777,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         lastSavedResumePosMs = effectiveStartPositionMs
 
         val targetMode = forceMode ?: when {
+            item.isLocal -> if (item.isLocalAudio()) StreamMode.AUDIO_ONLY else StreamMode.FAST_VIDEO
             item.platform == MediaPlatform.YOUTUBE_MUSIC && !item.contentKind.equals("Video", ignoreCase = true) ->
                 StreamMode.AUDIO_ONLY
             else -> _uiState.value.streamMode
@@ -782,7 +803,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     currentSubInfo = SubtitleInfo(available = false, label = "Lokální soubor")
                 )
             }
-            playerController.playLocalFile(item.localPath, item.title, effectiveStartPositionMs)
+            playerController.playLocalFile(
+                filePath = item.localPath,
+                title = item.title,
+                startPositionMs = effectiveStartPositionMs,
+                artist = item.channel.ifBlank { "Lokální knihovna" }
+            )
             playerController.setPlaybackSpeed(_uiState.value.playbackExtras.playbackSpeed)
             return
         }
@@ -1116,6 +1142,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             !isShuttingDown &&
             state.downloadModalTarget == null &&
             state.shareModalTarget == null &&
+            state.addToPlaylistTarget == null &&
             state.localFfmpegJob.targetFile == null
     }
 
@@ -1123,8 +1150,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val current = state.currentMedia ?: return false
         if (current.isLocal) {
-            val audioExts = setOf("mp3", "flac", "wav", "m4a", "opus", "ogg", "aac")
-            return current.ext.lowercase() !in audioExts
+            return !current.isLocalAudio()
         }
         return state.streamMode != StreamMode.AUDIO_ONLY
     }
@@ -1211,14 +1237,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Favorites ---
     fun isFavorite(item: MediaItem?): Boolean {
-        if (item == null || item.isLocal) return false
-        return _uiState.value.favorites.any { it.url == item.url }
+        if (item == null) return false
+        val key = mediaKey(item)
+        if (key.isBlank()) return false
+        return _uiState.value.favorites.any { mediaKey(it) == key }
     }
 
     fun toggleFavorite(item: MediaItem) {
-        if (item.isLocal || item.url.isBlank()) return
+        val key = mediaKey(item)
+        if (key.isBlank()) return
         val list = _uiState.value.favorites.toMutableList()
-        val idx = list.indexOfFirst { it.url == item.url }
+        val idx = list.indexOfFirst { mediaKey(it) == key }
         if (idx != -1) {
             list.removeAt(idx)
         } else {
@@ -1493,22 +1522,339 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // --- Local Library ---
     fun refreshLibrary() {
         viewModelScope.launch {
-            val files = ytDlpRepo.listLibraryFiles()
-            _uiState.update { it.copy(libraryFiles = files) }
+            _uiState.update { it.copy(isScanningDeviceMedia = true) }
+            val downloadedFiles = ytDlpRepo.listLibraryFiles()
+            val deviceScan = localMediaRepo.scanDeviceMedia()
+            val savedUris = persistenceRepo.loadSavedFolderUris()
+            val safFolders = savedUris.mapNotNull { uriStr ->
+                runCatching { localMediaRepo.scanDocumentTreeFolder(Uri.parse(uriStr)) }.getOrNull()
+            }
+            _uiState.update {
+                it.copy(
+                    libraryFiles = downloadedFiles,
+                    deviceMediaFiles = deviceScan.files,
+                    deviceFolders = deviceScan.folders,
+                    savedSafFolders = safFolders,
+                    isScanningDeviceMedia = false
+                )
+            }
         }
     }
 
-    fun playLocalFile(file: LocalMediaFile) {
-        playMedia(
-            MediaItem(
-                id = file.path,
-                title = file.name,
-                url = "",
-                isLocal = true,
-                localPath = file.path,
-                ext = file.ext
+    fun selectLibrarySection(section: LibrarySection) {
+        _uiState.update {
+            it.copy(
+                selectedLibrarySection = section,
+                openedFolderId = null,
+                openedPlaylistId = null
             )
+        }
+    }
+
+    fun setLibraryMediaTypeFilter(filter: LocalMediaTypeFilter) {
+        _uiState.update { it.copy(libraryMediaTypeFilter = filter) }
+    }
+
+    fun updateLibrarySearchQuery(query: String) {
+        _uiState.update { it.copy(librarySearchQuery = query) }
+    }
+
+    fun openFolder(folderId: String?) {
+        _uiState.update { it.copy(openedFolderId = folderId) }
+    }
+
+    fun openPlaylist(playlistId: String?) {
+        _uiState.update { it.copy(openedPlaylistId = playlistId) }
+    }
+
+    fun playLocalFile(file: LocalMediaFile) {
+        playMedia(file.toMediaItem())
+    }
+
+    fun playLocalFiles(
+        files: List<LocalMediaFile>,
+        startIndex: Int = 0,
+        shuffle: Boolean = false,
+        sourceLabel: String? = null
+    ) {
+        if (files.isEmpty()) return
+        val items = files.map { it.toMediaItem() }
+        val targetIndex = if (shuffle) 0 else startIndex.coerceIn(0, items.lastIndex)
+        val queueItems = if (shuffle) items.shuffled() else items
+        persistenceRepo.saveQueue(queueItems)
+        if (shuffle) {
+            setShuffleEnabled(true)
+        }
+        _uiState.update { it.copy(queue = queueItems) }
+        playMedia(queueItems[targetIndex])
+        val label = sourceLabel ?: if (shuffle) "Náhodné přehrávání" else "Lokální přehrávání"
+        showTransientBanner("$label (${queueItems.size} položek)")
+    }
+
+    fun addLocalFilesToQueue(files: List<LocalMediaFile>, sourceLabel: String? = null) {
+        if (files.isEmpty()) return
+        val newItems = files.map { it.toMediaItem() }
+        val existing = _uiState.value.queue
+        val existingKeys = existing.map { mediaKey(it) }.toHashSet()
+        val toAdd = newItems.filter { mediaKey(it) !in existingKeys }
+        if (toAdd.isEmpty()) {
+            showTransientBanner("Všechny položky už jsou ve frontě.")
+            return
+        }
+        val updated = existing + toAdd
+        persistenceRepo.saveQueue(updated)
+        _uiState.update { it.copy(queue = updated) }
+        if (_uiState.value.currentMedia == null) {
+            playMedia(toAdd.first())
+        }
+        val prefix = sourceLabel?.let { "$it: " } ?: ""
+        showTransientBanner("${prefix}Přidáno do fronty (${toAdd.size})")
+    }
+
+    fun onPickedLocalFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val resolved = localMediaRepo.resolvePickedDocuments(uris)
+            if (resolved.isEmpty()) {
+                showTransientBanner("Vybrané soubory neobsahují podporované audio nebo video.")
+                return@launch
+            }
+            if (resolved.size == 1) {
+                playMedia(resolved.first().toMediaItem())
+            } else {
+                playLocalFiles(
+                    files = resolved,
+                    startIndex = 0,
+                    shuffle = false,
+                    sourceLabel = "Vybrané soubory"
+                )
+            }
+        }
+    }
+
+    fun onPickedLocalFolder(treeUri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isScanningDeviceMedia = true) }
+            val folder = localMediaRepo.scanDocumentTreeFolder(treeUri)
+            if (folder == null) {
+                _uiState.update { it.copy(isScanningDeviceMedia = false) }
+                showTransientBanner("Nepodařilo se načíst vybranou složku.")
+                return@launch
+            }
+            val currentUris = persistenceRepo.loadSavedFolderUris().toMutableList()
+            val uriStr = treeUri.toString()
+            if (uriStr !in currentUris) {
+                currentUris.add(0, uriStr)
+                persistenceRepo.saveSavedFolderUris(currentUris)
+            }
+            val updatedSaf = listOf(folder) + _uiState.value.savedSafFolders.filterNot { it.id == folder.id }
+            _uiState.update {
+                it.copy(
+                    savedSafFolders = updatedSaf,
+                    selectedTab = MainTab.LIBRARY,
+                    selectedLibrarySection = LibrarySection.FOLDERS,
+                    openedFolderId = folder.id,
+                    isScanningDeviceMedia = false
+                )
+            }
+            showTransientBanner("Složka '${folder.name}' (${folder.itemCount} položek)")
+        }
+    }
+
+    fun removeSavedSafFolder(folderId: String) {
+        val remainingUris = persistenceRepo.loadSavedFolderUris().filterNot { it == folderId }
+        persistenceRepo.saveSavedFolderUris(remainingUris)
+        _uiState.update { state ->
+            state.copy(
+                savedSafFolders = state.savedSafFolders.filterNot { it.id == folderId },
+                openedFolderId = if (state.openedFolderId == folderId) null else state.openedFolderId
+            )
+        }
+        showTransientBanner("Složka odebrána ze seznamu.")
+    }
+
+    fun onPickedPlaylistFile(uri: Uri) {
+        viewModelScope.launch {
+            val state = _uiState.value
+            val knownFiles = (state.deviceMediaFiles + state.libraryFiles + state.savedSafFolders.flatMap { it.items })
+                .distinctBy { it.path }
+            val parsed = localMediaRepo.parsePlaylistFile(uri, knownFiles)
+            if (parsed.items.isEmpty()) {
+                val extra = if (parsed.unresolvedCount > 0) {
+                    " (nenalezeno ${parsed.unresolvedCount} položek — zkuste povolit přístup k médiím nebo přidat složku)"
+                } else {
+                    ""
+                }
+                showTransientBanner("Playlist '${parsed.name}' je prázdný$extra.")
+                return@launch
+            }
+            val newPlaylist = LocalPlaylist(
+                id = UUID.randomUUID().toString().take(8),
+                name = parsed.name,
+                items = parsed.items
+            )
+            val updated = listOf(newPlaylist) + _uiState.value.localPlaylists
+            persistenceRepo.saveLocalPlaylists(updated)
+            _uiState.update {
+                it.copy(
+                    localPlaylists = updated,
+                    selectedTab = MainTab.LIBRARY,
+                    selectedLibrarySection = LibrarySection.PLAYLISTS,
+                    openedPlaylistId = newPlaylist.id
+                )
+            }
+            val msg = if (parsed.unresolvedCount > 0) {
+                "Načten playlist '${parsed.name}' (${parsed.items.size} položek, ${parsed.unresolvedCount} nenalezeno)"
+            } else {
+                "Načten playlist '${parsed.name}' (${parsed.items.size} položek)"
+            }
+            showTransientBanner(msg)
+        }
+    }
+
+    fun openExternalMediaUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        if (uris.size == 1 && localMediaRepo.isPlaylistUri(uris.first())) {
+            onPickedPlaylistFile(uris.first())
+        } else {
+            onPickedLocalFiles(uris)
+        }
+    }
+
+    // --- Local Playlists CRUD ---
+    fun openAddToPlaylistDialog(items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        _uiState.update { it.copy(addToPlaylistTarget = items) }
+    }
+
+    fun closeAddToPlaylistDialog() {
+        _uiState.update { it.copy(addToPlaylistTarget = null) }
+    }
+
+    fun createPlaylist(name: String, initialItems: List<MediaItem> = emptyList()) {
+        val cleanName = name.trim().ifBlank { "Nový playlist" }
+        val newPlaylist = LocalPlaylist(
+            id = UUID.randomUUID().toString().take(8),
+            name = cleanName,
+            items = initialItems.distinctBy { mediaKey(it) }
         )
+        val updated = listOf(newPlaylist) + _uiState.value.localPlaylists
+        persistenceRepo.saveLocalPlaylists(updated)
+        _uiState.update {
+            it.copy(
+                localPlaylists = updated,
+                addToPlaylistTarget = null
+            )
+        }
+        showTransientBanner("Playlist '$cleanName' vytvořen.")
+    }
+
+    fun renamePlaylist(playlistId: String, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return
+        val updated = _uiState.value.localPlaylists.map {
+            if (it.id == playlistId) it.copy(name = clean) else it
+        }
+        persistenceRepo.saveLocalPlaylists(updated)
+        _uiState.update { it.copy(localPlaylists = updated) }
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        val updated = _uiState.value.localPlaylists.filterNot { it.id == playlistId }
+        persistenceRepo.saveLocalPlaylists(updated)
+        _uiState.update { state ->
+            state.copy(
+                localPlaylists = updated,
+                openedPlaylistId = if (state.openedPlaylistId == playlistId) null else state.openedPlaylistId
+            )
+        }
+        showTransientBanner("Playlist smazán.")
+    }
+
+    fun addItemsToPlaylist(playlistId: String, items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        var addedCount = 0
+        var targetName = ""
+        val updated = _uiState.value.localPlaylists.map { pl ->
+            if (pl.id != playlistId) {
+                pl
+            } else {
+                targetName = pl.name
+                val existingKeys = pl.items.map { mediaKey(it) }.toHashSet()
+                val toAdd = items.filter { mediaKey(it) !in existingKeys }
+                addedCount = toAdd.size
+                pl.copy(items = pl.items + toAdd)
+            }
+        }
+        persistenceRepo.saveLocalPlaylists(updated)
+        _uiState.update {
+            it.copy(
+                localPlaylists = updated,
+                addToPlaylistTarget = null
+            )
+        }
+        if (addedCount > 0) {
+            showTransientBanner("Přidáno $addedCount položek do '$targetName'")
+        } else {
+            showTransientBanner("Položky už jsou v playlistu '$targetName'")
+        }
+    }
+
+    fun addPickedFilesToPlaylist(playlistId: String, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val resolved = localMediaRepo.resolvePickedDocuments(uris)
+            if (resolved.isEmpty()) {
+                showTransientBanner("Vybrané soubory neobsahují podporované audio nebo video.")
+                return@launch
+            }
+            addItemsToPlaylist(playlistId, resolved.map { it.toMediaItem() })
+        }
+    }
+
+    fun removeItemFromPlaylist(playlistId: String, index: Int) {
+        val updated = _uiState.value.localPlaylists.map { pl ->
+            if (pl.id != playlistId || index !in pl.items.indices) {
+                pl
+            } else {
+                val mutable = pl.items.toMutableList()
+                mutable.removeAt(index)
+                pl.copy(items = mutable)
+            }
+        }
+        persistenceRepo.saveLocalPlaylists(updated)
+        _uiState.update { it.copy(localPlaylists = updated) }
+    }
+
+    fun playPlaylist(playlist: LocalPlaylist, startIndex: Int = 0, shuffle: Boolean = false) {
+        if (playlist.items.isEmpty()) return
+        val items = if (shuffle) playlist.items.shuffled() else playlist.items
+        val idx = if (shuffle) 0 else startIndex.coerceIn(0, items.lastIndex)
+        persistenceRepo.saveQueue(items)
+        if (shuffle) {
+            setShuffleEnabled(true)
+        }
+        _uiState.update { it.copy(queue = items) }
+        playMedia(items[idx])
+        showTransientBanner("Playlist '${playlist.name}' (${items.size} položek)")
+    }
+
+    fun addPlaylistToQueue(playlist: LocalPlaylist) {
+        if (playlist.items.isEmpty()) return
+        val existing = _uiState.value.queue
+        val existingKeys = existing.map { mediaKey(it) }.toHashSet()
+        val toAdd = playlist.items.filter { mediaKey(it) !in existingKeys }
+        if (toAdd.isEmpty()) {
+            showTransientBanner("Všechny položky playlistu už jsou ve frontě.")
+            return
+        }
+        val updated = existing + toAdd
+        persistenceRepo.saveQueue(updated)
+        _uiState.update { it.copy(queue = updated) }
+        if (_uiState.value.currentMedia == null) {
+            playMedia(toAdd.first())
+        }
+        showTransientBanner("Playlist '${playlist.name}': přidáno do fronty (${toAdd.size})")
     }
 
     fun shareLocalFile(file: LocalMediaFile) {
@@ -1637,6 +1983,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 showReadmeDialog = false,
                 downloadModalTarget = null,
                 shareModalTarget = null,
+                addToPlaylistTarget = null,
                 shareResolvedVideoUrl = null,
                 shareResolvedAudioUrl = null,
                 isResolvingShareStream = false,

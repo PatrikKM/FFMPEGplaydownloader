@@ -196,7 +196,8 @@ class MediaPlayerController(
     fun playLocalFile(
         filePath: String,
         title: String,
-        startPositionMs: Long = 0L
+        startPositionMs: Long = 0L,
+        artist: String = "Lokální knihovna"
     ) {
         if (released) return
         ensureBackgroundServiceConnected()
@@ -210,10 +211,18 @@ class MediaPlayerController(
         pendingResumePositionMs = 0L
         lastPlaybackError = null
 
-        val uri = Uri.fromFile(File(filePath))
+        val uri = if (
+            filePath.startsWith("content://", ignoreCase = true) ||
+            filePath.startsWith("file://", ignoreCase = true) ||
+            filePath.startsWith("android.resource://", ignoreCase = true)
+        ) {
+            Uri.parse(filePath)
+        } else {
+            Uri.fromFile(File(filePath))
+        }
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
-            .setArtist("Lokální knihovna")
+            .setArtist(artist.ifBlank { "Lokální knihovna" })
             .build()
         val mediaItem = ExoMediaItem.Builder()
             .setUri(uri)

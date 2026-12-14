@@ -78,6 +78,7 @@ import com.ffmpegplaydownloader.app.model.AudioFilterMode
 import com.ffmpegplaydownloader.app.model.MediaPlatform
 import com.ffmpegplaydownloader.app.model.PlaybackExtrasState
 import com.ffmpegplaydownloader.app.model.StreamMode
+import com.ffmpegplaydownloader.app.model.isLocalAudio
 import com.ffmpegplaydownloader.app.player.PlaybackExtrasManager
 import com.ffmpegplaydownloader.app.player.RepeatModeOption
 import com.ffmpegplaydownloader.app.player.SleepTimerPreset
@@ -112,7 +113,7 @@ fun PlayerSection(
     val colors = AppTheme.colors
     var isDraggingSlider by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
-    val isAudioStage = state.streamMode == StreamMode.AUDIO_ONLY && !current.isLocal
+    val isAudioStage = (state.streamMode == StreamMode.AUDIO_ONLY && !current.isLocal) || current.isLocalAudio()
 
     Column(
         modifier = modifier
@@ -524,7 +525,7 @@ private fun StreamOptionsBar(
     val hasActiveAdvancedOption = eqEnabled ||
         audioFilter != AudioFilterMode.NONE ||
         extrasBadge.isAnyActive ||
-        streamMode != StreamMode.FAST_VIDEO
+        (!isLocal && streamMode != StreamMode.FAST_VIDEO)
     val disabledTextColor = colors.textSecondary.copy(alpha = 0.55f)
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -554,14 +555,9 @@ private fun StreamOptionsBar(
 
             OutlinedButton(
                 onClick = onToggleFavorite,
-                enabled = !isLocal,
                 border = BorderStroke(
                     1.dp,
-                    when {
-                        isLocal -> colors.border.copy(alpha = 0.55f)
-                        isFavorite -> colors.goldStar.copy(alpha = 0.7f)
-                        else -> colors.border
-                    }
+                    if (isFavorite) colors.goldStar.copy(alpha = 0.7f) else colors.border
                 ),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 modifier = Modifier.height(36.dp)
@@ -569,11 +565,7 @@ private fun StreamOptionsBar(
                 Icon(
                     imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
                     contentDescription = if (isFavorite) "V oblíbených" else "Oblíbené",
-                    tint = when {
-                        isLocal -> disabledTextColor
-                        isFavorite -> colors.goldStar
-                        else -> colors.textPrimary
-                    },
+                    tint = if (isFavorite) colors.goldStar else colors.textPrimary,
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -633,36 +625,38 @@ private fun StreamOptionsBar(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        OutlinedButton(
-                            onClick = { modeExpanded = true },
-                            border = BorderStroke(1.dp, colors.border),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(36.dp)
-                        ) {
-                            Text(
-                                streamMode.label,
-                                fontSize = 11.sp,
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = modeExpanded,
-                            onDismissRequest = { modeExpanded = false },
-                            modifier = Modifier.background(colors.bgElevated)
-                        ) {
-                            StreamMode.entries.forEach { mode ->
-                                DropdownMenuItem(
-                                    text = { Text(mode.label, color = colors.textPrimary, fontSize = 13.sp) },
-                                    onClick = {
-                                        modeExpanded = false
-                                        onStreamModeChange(mode)
-                                    }
+                    if (!isLocal) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            OutlinedButton(
+                                onClick = { modeExpanded = true },
+                                border = BorderStroke(1.dp, colors.border),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(36.dp)
+                            ) {
+                                Text(
+                                    streamMode.label,
+                                    fontSize = 11.sp,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                            DropdownMenu(
+                                expanded = modeExpanded,
+                                onDismissRequest = { modeExpanded = false },
+                                modifier = Modifier.background(colors.bgElevated)
+                            ) {
+                                StreamMode.entries.forEach { mode ->
+                                    DropdownMenuItem(
+                                        text = { Text(mode.label, color = colors.textPrimary, fontSize = 13.sp) },
+                                        onClick = {
+                                            modeExpanded = false
+                                            onStreamModeChange(mode)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
