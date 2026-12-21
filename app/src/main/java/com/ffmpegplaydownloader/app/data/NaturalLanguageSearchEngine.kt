@@ -263,9 +263,10 @@ object NaturalLanguageSearchEngine {
             badges += "🎙️ Okamžité spuštění"
         }
 
+        var normalizedRemaining = normalized
         for (rule in semanticRules) {
             val matched = rule.triggers.any { trigger ->
-                Regex("""\b${Regex.escape(trigger)}\b""").containsMatchIn(normalized)
+                Regex("""\b${Regex.escape(trigger)}\b""").containsMatchIn(normalizedRemaining)
             }
             if (matched) {
                 musicScore += rule.musicBias
@@ -278,6 +279,7 @@ object NaturalLanguageSearchEngine {
                 if (rule.stripTrigger) {
                     for (t in rule.triggers) {
                         cleaned = cleaned.replace(buildAccentInsensitiveRegex(t), " ")
+                        normalizedRemaining = normalizedRemaining.replace(Regex("""\b${Regex.escape(t)}\b"""), " ")
                     }
                     hadFillerOrNlp = true
                 }
