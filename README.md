@@ -1,8 +1,8 @@
-# FFMPEGplaydownloader (v1.8.0)
+# FFMPEGplaydownloader (v1.9.0)
 
 Samostatná univerzální Android aplikace (APK) v **Kotlinu** a **Jetpack Compose** s vestavěným **`yt-dlp`**, **`FFmpeg`** (`youtubedl-android 0.18.1`) a přehrávačem **`Media3 ExoPlayer 1.5.1`**.
 
-> Aktuální verze: **`1.8.0`** (`versionCode = 11`) • Balíček: `com.ffmpegplaydownloader.app` • Android **7.0+ (API 24–35)**
+> Aktuální verze: **`1.9.0`** (`versionCode = 12`) • Balíček: `com.ffmpegplaydownloader.app` • Android **7.0+ (API 24–35)**
 
 ---
 
@@ -68,7 +68,7 @@ Minimální verze systému je **Android 7.0 (`minSdk = 24`)**, cílová a kompil
 - **Přehrávání na pozadí i při vypnuté obrazovce (`PlaybackService : MediaSessionService`)**:
   - Sdílený engine `PlayerEngine` zajišťuje plynulý chod jako foreground služba (`FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `WAKE_MODE_NETWORK`) s ovládáním na zamykací obrazovce a v systémové notifikaci.
 - **Fullscreen v režimu na šířku (`FullscreenPlayerOverlay`)**:
-  - Automatické přepnutí do `SCREEN_ORIENTATION_SENSOR_LANDSCAPE`, skrytí systémových lišt, přepínání poměru obrazu (`Přizpůsobit` / `Vyplnit` — `RESIZE_MODE_FIT` / `RESIZE_MODE_ZOOM`) a plovoucí ovládací HUD.
+  - Automatické přepnutí do `SCREEN_ORIENTATION_SENSOR_LANDSCAPE`, skrytí systémových lišt, přepínání poměru obrazu (`Přizpůsobit` / `Vyplnit` — `RESIZE_MODE_FIT` / `RESIZE_MODE_ZOOM`), dedikované audio pódium (včetně lokální hudby bez náhledu) a plovoucí ovládací HUD.
 - **Obraz v obraze — Picture-in-Picture (`PipHelper`)**:
   - Podpora na Androidu 8.0+ (`supportsPictureInPicture="true"`), ručně tlačítkem PiP i automaticky při opuštění aplikace během přehrávání (`onUserLeaveHint()`), s poměrem stran `16:9` pro video a `1:1` pro audio.
 - **Automatické pokračování (`ResumePositionStore`)**:
@@ -103,24 +103,33 @@ Minimální verze systému je **Android 7.0 (`minSdk = 24`)**, cílová a kompil
     5. `📦 Zmenšit video na 720p (MP4)` (`_720p.mp4`, `libx264 -preset veryfast -crf 24 + aac 128k`, pro video soubory)
 
 ### 6. Volitelný import `cookies.txt` (Netscape)
-- Kliknutím na štítek **🍪 Cookies** v hlavičce se otevře `CookiesSettingsDialog` (`CookiesRepository`):
+- V menu hlavičky **⋮ → Cookies** se otevře `CookiesSettingsDialog` (`CookiesRepository`):
   - Umožňuje vybrat textový soubor `cookies.txt` ve formátu Netscape (7 sloupců oddělených tabulátorem, včetně `#HttpOnly_`, limit 5 MB) z prohlížeče s ověřeným věkem.
-  - Validovaný soubor se ukládá **výhradně lokálně** v soukromém úložišti aplikace (`filesDir/user_cookies.txt` a `filesDir/cookies_config.json`) a používá se výhradně jako `--cookies` pro požadavky `yt-dlp` (přehrávání, stahování a přímé URL).
+  - Validovaný soubor se ukládá **výhradně lokálně** v soukromém úložišti aplikace (`filesDir/user_cookies.txt` a `filesDir/cookies_config.json`) a používá se výhradně jako `--cookies` pro požadavky `yt-dlp` (přehrávání, stahování a přímé URL). Oba soubory jsou výslovně vyloučeny ze systémových záloh i přenosu zařízení (`res/xml/backup_rules.xml`, `res/xml/data_extraction_rules.xml`).
   - Cookies lze kdykoli jedním přepínačem **pozastavit/aktivovat** nebo trvale **odstranit** (včetně automatického vyčištění mezipaměti streamů `ytDlpRepo.clearStreamCache()`).
 
-### 7. Fronta, Oblíbené, Historie, Knihovna & Bezpečné ukončení aplikace
+### 7. Fronta, Oblíbené, Historie, Lokální knihovna, Motiv & Bezpečné ukončení aplikace
 - **6 spodních záložek (`MainTab`)**:
-  - `Hledat` • `Fronta` (`queue.json`) • `Oblíbené` (`favorites.json`) • `Historie` (`history.json`, posledních 100 položek) • `Stahování` (živý průběh, ETA, zrušení) • `Knihovna` (přehrávání, lokální FFmpeg konverze, sdílení přes `FileProvider`, mazání).
-- **📖 README / Nápověda přímo v aplikaci (`ReadmeDialog` v `TopStudioHeader`, novinka v1.7.0)**:
-  - Kliknutím na štítek **📖 README** v hlavičce aplikace (vedle **🍪 Cookies**) se otevře vestavěný prohlížeč dokumentace (`ReadmeDialog`), který načítá aktuální `README.md` přibalený přímo v APK (`assets/README.md`, synchronizováno při sestavení úlohou `syncReadmeToAssets`).
+  - `Hledat` • `Fronta` (`queue.json`) • `Oblíbené` (`favorites.json`) • `Historie` (`history.json`, posledních 100 položek) • `Stahování` (živý průběh, ETA, zrušení) • `Knihovna` (deduplikovaný počet položek napříč úložištěm, staženými soubory a SAF složkami).
+- **📁 Lokální knihovna, složky a playlisty (novinka v1.9.0)** (`LocalMediaRepository`, `LocalLibraryComponents`):
+  - **4 sekce (`LibrarySection`)**: `Soubory` (automatický sken zařízení přes `MediaStore` s filtrováním Hudba/Video i textovým vyhledáváním), `Složky` (složky ze zařízení i trvale přidané SAF složky přes `OpenDocumentTree`), `Playlisty` (vlastní playlisty v `local_playlists.json` — vytvoření, přejmenování, mazání, přidávání souborů) a `Stažené` (`Downloads/FFMPEGplaydownloader` + offline FFmpeg nástroje).
+  - **Import playlistů `.m3u` / `.m3u8` / `.pls`**: podpora BOM, `#EXTINF`, komentářů, `file://` URI, URL-enkódovaných cest (`%20`), relativních cest s rozlišením duplicitních názvů podle nadřazené složky i automatického doskenování zařízení při studeném startu.
+  - **Externí otevírání**: registrace `ACTION_VIEW`, `ACTION_SEND` a `ACTION_SEND_MULTIPLE` pro `audio/*`, `video/*` a playlisty přímo ze správce souborů.
+- **🌓 Systémový světlý a tmavý motiv (novinka v1.9.0)** (`Theme.kt`, `values-night/themes.xml`):
+  - Aplikace automaticky respektuje systémové nastavení světlého a tmavého režimu (`isSystemInDarkTheme()`), včetně barev stavové a navigační lišty a všech dialogů.
+- **Přehlednější hlavička & potvrzovací dialogy** (`TopStudioHeader`, `MainScreen`):
+  - Nástroje jsou přehledně sbalené pod menu **⋮** (`Aktualizovat yt-dlp`, `Cookies`, `Vymazat historii`, `Nápověda / README`, `Buy Me a Coffee`), vedle něj je výrazné tlačítko **Ukončit**.
+  - Vyhledávací pole má viditelné tlačítko vymazání a nevratné akce (**Vymazat historii**, **Vymazat oblíbené**, **Smazat playlist**, **Smazat soubor**) jsou chráněny potvrzovacím dialogem.
+- **📖 README / Nápověda přímo v aplikaci (`ReadmeDialog` v menu `⋮`)**:
+  - Vestavěný prohlížeč dokumentace načítá aktuální `README.md` přibalený přímo v APK (`assets/README.md`, synchronizováno při sestavení úlohou `syncReadmeToAssets`).
   - Podporuje živé vyhledávání (`"Hledat v README..."`), formátované vykreslení Markdownu (nadpisy, seznamy, citace, tabulky, oddělovače, vodorovně posuvné bloky kódu) i tlačítko **Kopírovat** pro zkopírování celého obsahu do schránky.
-- **☕ Buy Me a Coffee (`BuyMeACoffeePill` v `TopStudioHeader`, novinka v1.7.1)**:
-  - Hned vedle tlačítka **📖 README** je v hlavičce umístěno teplé kávové tlačítko **☕ Buy Me a Coffee** (s ikonou horkého šálku `Icons.Default.LocalCafe`), které bezpečně otevře stránku podpory [`https://buymeacoffee.com/patrikmohler`](https://buymeacoffee.com/patrikmohler) v externím prohlížeči (`Intent.ACTION_VIEW` s ošetřením `ActivityNotFoundException` a záložním stavovým bannerem).
-- **⏻ Elegantní ukončení aplikace (`Ukončit` v `TopStudioHeader`, novinka v1.6.0)**:
+- **☕ Buy Me a Coffee (v menu `⋮`)**:
+  - Bezpečně otevře stránku podpory [`https://buymeacoffee.com/patrikmohler`](https://buymeacoffee.com/patrikmohler) v externím prohlížeči (`Intent.ACTION_VIEW` s ošetřením `ActivityNotFoundException` a záložním stavovým bannerem).
+- **⏻ Elegantní ukončení aplikace (`Ukončit` v `TopStudioHeader`)**:
   - Tlačítko **Ukončit** (`Icons.Default.PowerSettingsNew`) v pravém horním rohu hlavičky zobrazí potvrzovací dialog (`"Ukončit aplikaci?"`), který upozorní i na případné běžící úlohy stahování nebo lokálního FFmpeg zpracování.
   - Po potvrzení (`MainViewModel.confirmExitApp()`):
     1. Uloží aktuální pozici přehrávání do `ResumePositionStore`.
-    2. Zruší časovač vypnutí, hlasové vyhledávání (`VoiceSearchController`), vyhledávací korutiny, aktivní stahování `yt-dlp` (`ytDlpRepo.cancelDownload(...)`) a lokální FFmpeg procesy (`localFfmpegProcessor.cancelAll()`).
+    2. Zruší časovač vypnutí, hlasové vyhledávání (`VoiceSearchController`), vyhledávací/načítací korutiny, aktivní stahování `yt-dlp` (`ytDlpRepo.cancelDownload(...)`) a lokální FFmpeg procesy (`localFfmpegProcessor.cancelAll()`).
     3. Korektně vypne přehrávač a foreground službu `PlaybackService` přes `MediaPlayerController.shutdownAll()` → `PlayerEngine.shutdown(context)` (včetně uvolnění `ExoPlayer` a `stopService(...)`).
     4. Čistě zavře okno i úlohu v přehledu posledních aplikací (`activity?.finishAndRemoveTask()`).
   - **Zachování přehrávání na pozadí**: běžný odchod tlačítkem Domů nebo Zpět službu `PlaybackService` neukončuje (`onCleared()` volá pouze `playerController.release()`, nikoli `shutdownAll()`), takže přehrávání na pozadí i při vypnuté obrazovce funguje beze změny; navíc při odchodu během přehrávání se automaticky aktivuje PiP (pokud není otevřen dialog ukončení). Při odstranění karty ze seznamu nedávných aplikací v pozastaveném stavu `PlaybackService.onTaskRemoved()` notifikaci čistě odstraní (`stopForeground(STOP_FOREGROUND_REMOVE)`).
@@ -132,17 +141,18 @@ Minimální verze systému je **Android 7.0 (`minSdk = 24`)**, cílová a kompil
 ```text
 app/src/main/java/com/ffmpegplaydownloader/app/
 ├── FFmpegPlayDownloaderApp.kt          # Inicializace YoutubeDL a FFmpeg při startu aplikace
-├── MainActivity.kt                     # Runtime oprávnění, Share intent, PiP callbacky
+├── MainActivity.kt                     # Runtime oprávnění, Share/View intent, PiP callbacky, motiv lišt
 ├── data/
 │   ├── CookiesRepository.kt            # Validace, lokální uložení a správa Netscape cookies.txt
 │   ├── LocalFfmpegProcessor.kt         # Offline spouštění libffmpeg.so + parser průběhu
+│   ├── LocalMediaRepository.kt         # MediaStore sken, SAF složky, M3U/PLS parser a přirozené řazení
 │   ├── NaturalLanguageSearchEngine.kt  # CZ/EN NLP analýza dotazů, hlasové příkazy, řazení výsledků
-│   ├── PersistenceRepository.kt        # JSON perzistence fronty, oblíbených, historie a equalizéru
+│   ├── PersistenceRepository.kt        # JSON perzistence fronty, oblíbených, historie, playlistů, SAF URI a equalizéru
 │   ├── ShareCastHelper.kt              # Broadcast sdílení, Chromecast / externí přehrávač a systémové zrcadlení
 │   ├── YouTubeMusicClient.kt           # InnerTube WEB_REMIX API klient pro YouTube Music
 │   └── YtDlpRepository.kt              # Vyhledávání, detekce dekodérů, stream cache, titulky, stahování a Knihovna
 ├── model/
-│   └── MediaModels.kt                  # Datové modely a enumy (MediaPlatform, StreamMode, PlaybackAttempt...)
+│   └── MediaModels.kt                  # Datové modely a enumy (MediaPlatform, StreamMode, LocalPlaylist...)
 ├── player/
 │   ├── MediaPlayerController.kt        # ExoPlayer ovládání, MergingMediaSource, auto-recovery, Equalizér/BassBoost/Loudness, shutdownAll()
 │   ├── PipHelper.kt                    # Picture-in-Picture (API 26+) s poměrem 16:9 / 1:1
@@ -154,19 +164,34 @@ app/src/main/java/com/ffmpegplaydownloader/app/
 │   │   ├── CookiesSettingsDialog.kt    # Dialog pro import a správu cookies.txt
 │   │   ├── DownloadDialog.kt           # Dialog pro online stahování a FFmpeg parametry
 │   │   ├── EqualizerDialog.kt          # 5pásmový Equalizér, Bass Boost a normalizace
-│   │   ├── FullscreenPlayerOverlay.kt  # Krajinný fullscreen přehrávač s HUD
+│   │   ├── FullscreenPlayerOverlay.kt  # Krajinný fullscreen přehrávač (včetně lokálního audio pódia) s HUD
 │   │   ├── LocalFfmpegDialog.kt        # Dialog pro lokální offline FFmpeg úlohy
-│   │   ├── MainScreen.kt               # Hlavní obrazovka, TopStudioHeader, hlasový dialog, exit dialog, záložky
+│   │   ├── LocalLibraryComponents.kt   # UI komponenty pro Soubory, Složky, Playlisty a filtry Knihovny
+│   │   ├── MainScreen.kt               # Hlavní obrazovka, TopStudioHeader, hlasový dialog, potvrzovací dialogy, záložky
 │   │   ├── PlatformBadge.kt            # Štítky platforem (YT Music / YouTube / Web / Lokální)
 │   │   ├── PlayerSection.kt            # Karta přehrávače, posuvník, titulky, režimy streamu
 │   │   ├── ReadmeDialog.kt             # Vestavěný prohlížeč README.md / nápovědy z APK assets
 │   │   ├── ShareAndCastDialog.kt       # Modální menu pro Sdílení, Broadcast, Chromecast a Zrcadlení obrazovky
 │   │   └── SleepTimerAndSpeedDialog.kt # Dialog rychlosti, opakování, shuffle a časovače
-│   └── theme/Theme.kt                  # Tmavé barevné schéma aplikace (AppColors)
+│   └── theme/Theme.kt                  # Světlé a tmavé barevné schéma aplikace (AppColors)
 ├── viewmodel/
 │   └── MainViewModel.kt                # Stav aplikace (MainUiState), koordinace všech modulů a confirmExitApp()
 └── voice/
     └── VoiceSearchController.kt        # Správa SpeechRecognizer (cs-CZ) a RecognizerIntent fallbacku
+
+app/src/main/res/xml/
+├── backup_rules.xml                    # Vyloučení cookies ze záloh Android < 12
+├── data_extraction_rules.xml           # Vyloučení cookies z cloud backup i device transfer (Android 12+)
+└── file_paths.xml                      # FileProvider cesty pro sdílení/Cast lokálních souborů
+
+app/src/test/java/com/ffmpegplaydownloader/app/
+├── data/
+│   ├── CookiesRepositoryParserTest.kt  # JVM testy Netscape cookies parseru
+│   ├── LocalFfmpegProcessorTimestampTest.kt # JVM testy parseru časů Od–Do
+│   ├── LocalMediaRepositoryParserTest.kt    # JVM testy M3U/PLS parserů a přirozeného řazení
+│   └── NaturalLanguageSearchEngineTest.kt   # JVM testy NLP analýzy a slučování výsledků
+└── model/
+    └── MediaModelsAndExtrasTest.kt     # JVM testy isLocalAudio(), toMediaItem() a formátování
 ```
 
 ---
@@ -180,8 +205,8 @@ app/src/main/java/com/ffmpegplaydownloader/app/
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Služba `PlaybackService` pro přehrávání na pozadí a při vypnuté obrazovce |
 | `WAKE_LOCK` | Udržení síťového a audio přehrávání při vypnutém displeji |
 | `RECORD_AUDIO` | Přímé hlasové vyhledávání v češtině (`SpeechRecognizer`) |
-| `READ_MEDIA_VIDEO`, `READ_MEDIA_AUDIO` | Čtení stažených souborů v Knihovně na Androidu 13+ |
-| `WRITE_EXTERNAL_STORAGE` (≤ API 29), `READ_EXTERNAL_STORAGE` (≤ API 32) | Zápis a čtení ve složce `Downloads/FFMPEGplaydownloader` na starších verzích Androidu |
+| `READ_MEDIA_VIDEO`, `READ_MEDIA_AUDIO` | Skenování a přehrávání hudby, videí a stažených souborů v Knihovně na Androidu 13+ |
+| `WRITE_EXTERNAL_STORAGE` (≤ API 29), `READ_EXTERNAL_STORAGE` (≤ API 32) | Zápis a čtení médií a složky `Downloads/FFMPEGplaydownloader` na starších verzích Androidu |
 
 ---
 
@@ -236,6 +261,12 @@ adb devices
 adb install -r app\build\outputs\apk\release\app-release.apk
 ```
 *(Pro Debug variantu nahraďte cestu za `app\build\outputs\apk\debug\app-debug.apk`.)*
+
+### 5. Spuštění JVM unit testů
+```powershell
+.\gradlew.bat testDebugUnitTest
+```
+*(Na Linuxu/macOS použijte `./gradlew testDebugUnitTest`.)*
 
 ---
 

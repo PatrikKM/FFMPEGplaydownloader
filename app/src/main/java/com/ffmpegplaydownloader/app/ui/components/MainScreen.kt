@@ -155,6 +155,7 @@ import com.ffmpegplaydownloader.app.ui.theme.AppTheme
 import com.ffmpegplaydownloader.app.viewmodel.MainUiState
 import com.ffmpegplaydownloader.app.viewmodel.MainViewModel
 import com.ffmpegplaydownloader.app.voice.VoiceSearchController
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -173,6 +174,9 @@ fun MainScreen(viewModel: MainViewModel) {
 
     var isPlayerExpanded by rememberSaveable { mutableStateOf(true) }
     var showClearHistoryConfirmDialog by remember { mutableStateOf(false) }
+    var showClearFavoritesConfirmDialog by remember { mutableStateOf(false) }
+    var deletePlaylistConfirmTarget by remember { mutableStateOf<LocalPlaylist?>(null) }
+    var deleteFileConfirmTarget by remember { mutableStateOf<LocalMediaFile?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var renamePlaylistTarget by remember { mutableStateOf<LocalPlaylist?>(null) }
     var pendingAddFilesPlaylistId by remember { mutableStateOf<String?>(null) }
@@ -872,7 +876,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                                 Text("Přehrát vše", fontSize = 12.sp)
                                             }
                                             OutlinedButton(
-                                                onClick = viewModel::clearFavorites,
+                                                onClick = { showClearFavoritesConfirmDialog = true },
                                                 enabled = state.favorites.isNotEmpty(),
                                                 border = BorderStroke(
                                                     1.dp,
@@ -987,14 +991,24 @@ fun MainScreen(viewModel: MainViewModel) {
                                             job = job,
                                             onPlay = {
                                                 job.outputFilePath?.let { path ->
+                                                    val actualExt = File(path).extension
+                                                        .ifBlank { if (job.format.isAudio) "mp3" else "mp4" }
+                                                        .uppercase(Locale.ROOT)
+                                                    val displayTitle = (job.outputFileName ?: job.title)
+                                                        .substringBeforeLast('.')
+                                                        .ifBlank { job.title }
                                                     viewModel.playMedia(
                                                         MediaItem(
                                                             id = path,
-                                                            title = job.outputFileName ?: job.title,
+                                                            title = displayTitle,
                                                             url = "",
+                                                            channel = "Stažené",
+                                                            extractor = "Lokální",
+                                                            platform = MediaPlatform.LOCAL,
+                                                            contentKind = if (job.format.isAudio) "Audio" else "Video",
                                                             isLocal = true,
                                                             localPath = path,
-                                                            ext = job.format.name
+                                                            ext = actualExt
                                                         )
                                                     )
                                                 }
@@ -1018,7 +1032,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                         ) {
                                             SectionHeader(
                                                 "Knihovna",
-                                                "${state.deviceMediaFiles.size + state.libraryFiles.size}"
+                                                "${computeUniqueLibraryCount(state)}"
                                             )
                                             OutlinedButton(
                                                 onClick = viewModel::refreshLibrary,
@@ -1404,7 +1418,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                                     },
                                                     onAddToQueue = { viewModel.addPlaylistToQueue(playlist) },
                                                     onRename = { renamePlaylistTarget = playlist },
-                                                    onDelete = { viewModel.deletePlaylist(playlist.id) }
+                                                    onDelete = { deletePlaylistConfirmTarget = playlist }
                                                 )
                                             }
                                         }
@@ -1423,7 +1437,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                                     onAddToQueue = { viewModel.addToQueue(mediaItem) },
                                                     onAddToPlaylist = { viewModel.openAddToPlaylistDialog(listOf(mediaItem)) },
                                                     onShare = { viewModel.openShareModal(mediaItem) },
-                                                    onDelete = { viewModel.deleteLocalFile(file) }
+                                                    onDelete = { deleteFileConfirmTarget = file }
                                                 )
                                             }
                                         }
@@ -1636,6 +1650,160 @@ fun MainScreen(viewModel: MainViewModel) {
                     }
                 }
             )
+        }
+
+        // Clear Favorites Confirmation Dialog
+        if (showClearFavoritesConfirmDialog && !state.isInPipMode) {
+            AlertDialog(
+                onDismissRequest = { showClearFavoritesConfirmDialog = false },
+                containerColor = colors.bgSurface,
+                titleContentColor = colors.textPrimary,
+                textContentColor = colors.textSecondary,
+                icon = {
+                    Icon(
+                        imageVector = Icons.Default.DeleteSweep,
+                        contentDescription = null,
+                        tint = colors.accentRed
+                    )
+                },
+                title = {
+                    Text(
+                        text = "Vymazat oblíbené?",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    )
+                },
+                text = {
+                    Text(
+                        text = "Odstraní všech ${state.favorites.size} položek z oblíbených. Tuto akci nelze vrátit.",
+                        fontSize = 13.sp,
+                        color = colors.textSecondary
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showClearFavoritesConfirmDialog = false
+                            viewModel.clearFavorites()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accentRed,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text("Vymazat oblíbené", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showClearFavoritesConfirmDialog = false }) {
+                        Text("Zrušit", fontSize = 12.sp, color = colors.textPrimary)
+                    }
+                }
+            )
+        }
+
+        // Delete Playlist Confirmation Dialog
+        if (!state.isInPipMode) {
+            deletePlaylistConfirmTarget?.let { playlist ->
+                AlertDialog(
+                    onDismissRequest = { deletePlaylistConfirmTarget = null },
+                    containerColor = colors.bgSurface,
+                    titleContentColor = colors.textPrimary,
+                    textContentColor = colors.textSecondary,
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = null,
+                            tint = colors.accentRed
+                        )
+                    },
+                    title = {
+                        Text(
+                            text = "Smazat playlist?",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "Opravdu chcete smazat playlist '${playlist.name}' (${playlist.items.size} položek)? Soubory v zařízení zůstanou zachovány.",
+                            fontSize = 13.sp,
+                            color = colors.textSecondary
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                deletePlaylistConfirmTarget = null
+                                viewModel.deletePlaylist(playlist.id)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.accentRed,
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Text("Smazat", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { deletePlaylistConfirmTarget = null }) {
+                            Text("Zrušit", fontSize = 12.sp, color = colors.textPrimary)
+                        }
+                    }
+                )
+            }
+        }
+
+        // Delete Local Downloaded File Confirmation Dialog
+        if (!state.isInPipMode) {
+            deleteFileConfirmTarget?.let { file ->
+                AlertDialog(
+                    onDismissRequest = { deleteFileConfirmTarget = null },
+                    containerColor = colors.bgSurface,
+                    titleContentColor = colors.textPrimary,
+                    textContentColor = colors.textSecondary,
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = null,
+                            tint = colors.accentRed
+                        )
+                    },
+                    title = {
+                        Text(
+                            text = "Smazat soubor?",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "Soubor '${file.name}' bude trvale odstraněn ze zařízení. Tuto akci nelze vrátit.",
+                            fontSize = 13.sp,
+                            color = colors.textSecondary
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                deleteFileConfirmTarget = null
+                                viewModel.deleteLocalFile(file)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.accentRed,
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Text("Smazat", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { deleteFileConfirmTarget = null }) {
+                            Text("Zrušit", fontSize = 12.sp, color = colors.textPrimary)
+                        }
+                    }
+                )
+            }
         }
 
         // Graceful App Exit Confirmation Dialog
@@ -2092,7 +2260,7 @@ private fun BottomNavigationBar(
                     MainTab.FAVORITES -> state.favorites.size
                     MainTab.HISTORY -> state.history.size
                     MainTab.DOWNLOADS -> activeDownloadCount
-                    MainTab.LIBRARY -> state.deviceMediaFiles.size + state.libraryFiles.size
+                    MainTab.LIBRARY -> computeUniqueLibraryCount(state)
                     MainTab.SEARCH -> 0
                 }
 
@@ -3103,6 +3271,19 @@ private fun isSameMedia(a: MediaItem?, b: MediaItem): Boolean {
     } else {
         a.url == b.url
     }
+}
+
+private fun computeUniqueLibraryCount(state: MainUiState): Int {
+    val keys = HashSet<String>()
+    fun addFile(file: LocalMediaFile) {
+        keys.add("${file.name.lowercase(Locale.ROOT)}|${file.sizeBytes}")
+    }
+    state.deviceMediaFiles.forEach(::addFile)
+    state.libraryFiles.forEach(::addFile)
+    state.savedSafFolders.forEach { folder ->
+        folder.items.forEach(::addFile)
+    }
+    return keys.size
 }
 
 private fun requiredMediaPermissions(): Array<String> {
