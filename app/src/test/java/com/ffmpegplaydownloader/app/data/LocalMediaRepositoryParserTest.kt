@@ -60,7 +60,7 @@ class LocalMediaRepositoryParserTest {
             |
             |NumberOfEntries=2
             |Version=2
-        """.trimIndent()
+        """.trimMargin()
 
         val entries = LocalMediaRepository.parsePlsEntries(raw)
 
