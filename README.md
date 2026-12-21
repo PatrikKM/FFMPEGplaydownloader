@@ -268,6 +268,12 @@ adb install -r app\build\outputs\apk\release\app-release.apk
 ```
 *(Na Linuxu/macOS použijte `./gradlew testDebugUnitTest`.)*
 
+### 6. Automatické sestavení APK přes GitHub Actions
+Soubor `.github/workflows/android-ci.yml` zajišťuje automatické testy a sestavení APK bez nutnosti lokálního Android SDK:
+- Každý **push** do `main` a každý **Pull Request** spustí `testDebugUnitTest` + `assembleDebug` a nahraje stažitelný artefakt **`FFMPEGplaydownloader-debug-apk`** (uchován 30 dní).
+- Vytvoření a pushnutí tagu ve formátu `v*` (např. `v1.9.0`) nebo ruční spuštění workflow (**Actions → Android CI & APK Build → Run workflow** s volbou `publish_release = true`) navíc publikuje **GitHub Release** s přímým odkazem na `.apk` ke stažení rovnou do telefonu.
+- Volitelné repozitářové secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` a `KEY_PASSWORD` zapnou automatické sestavení podepsaného Release APK (`FFMPEGplaydownloader-release-apk`).
+
 ---
 
 ## Podpora projektu
