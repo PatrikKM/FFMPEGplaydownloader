@@ -53,19 +53,13 @@ import androidx.compose.ui.unit.sp
 import com.ffmpegplaydownloader.app.data.ShareCastHelper
 import com.ffmpegplaydownloader.app.model.MediaItem
 import com.ffmpegplaydownloader.app.model.MediaPlatform
+import com.ffmpegplaydownloader.app.model.isLocalAudio
 import com.ffmpegplaydownloader.app.ui.theme.AppTheme
 
 private enum class PendingStreamAction {
     CAST_VIDEO,
     CAST_AUDIO,
     COPY_STREAM_URL
-}
-
-private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "flac", "wav", "opus", "ogg", "aac", "wma")
-
-private fun isLocalAudioItem(item: MediaItem): Boolean {
-    val ext = item.ext.ifBlank { item.localPath.substringAfterLast('.', "") }.lowercase()
-    return ext in AUDIO_EXTENSIONS
 }
 
 @Composable
@@ -399,7 +393,7 @@ fun ShareAndCastDialog(
                             ShareCastHelper.shareLocalFile(
                                 context = context,
                                 filePath = item.localPath,
-                                isAudio = isLocalAudioItem(item)
+                                isAudio = item.isLocalAudio()
                             )
                         } else {
                             ShareCastHelper.shareLinkBroadcast(

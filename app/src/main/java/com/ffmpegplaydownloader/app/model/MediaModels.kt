@@ -2,6 +2,7 @@ package com.ffmpegplaydownloader.app.model
 
 import com.ffmpegplaydownloader.app.player.RepeatModeOption
 import com.ffmpegplaydownloader.app.player.SleepTimerPreset
+import java.util.Locale
 
 enum class MediaPlatform(
     val displayName: String,
@@ -194,8 +195,13 @@ val LOCAL_VIDEO_EXTENSIONS = setOf(
     "mp4", "mkv", "webm", "avi", "mov", "3gp", "m4v", "ts", "flv", "wmv", "mpeg", "mpg"
 )
 
-fun MediaItem.isLocalAudio(): Boolean =
-    isLocal && ext.lowercase() in LOCAL_AUDIO_EXTENSIONS
+fun MediaItem.isLocalAudio(): Boolean {
+    if (!isLocal) return false
+    val normalizedExt = ext.ifBlank { localPath.substringAfterLast('.', "") }
+        .lowercase(Locale.ROOT)
+    return normalizedExt in LOCAL_AUDIO_EXTENSIONS ||
+        contentKind.equals("Audio", ignoreCase = true)
+}
 
 private fun formatLocalDuration(sec: Long): String {
     if (sec <= 0L) return ""

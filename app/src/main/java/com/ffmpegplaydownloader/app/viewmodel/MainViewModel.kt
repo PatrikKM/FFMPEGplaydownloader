@@ -1,9 +1,7 @@
 package com.ffmpegplaydownloader.app.viewmodel
 
 import android.app.Application
-import android.content.Intent
 import android.net.Uri
-import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ffmpegplaydownloader.app.data.CookiesRepository
@@ -56,7 +54,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.UUID
 import kotlin.math.abs
 
@@ -144,6 +141,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var positionUpdaterJob: Job? = null
     private var autoBannerJob: Job? = null
     private var streamRefreshJob: Job? = null
+    private var playMediaJob: Job? = null
+    private var refreshLibraryJob: Job? = null
     private var shareResolveJob: Job? = null
     private var isShuttingDown: Boolean = false
     private var lastSavedResumeKey: String? = null
@@ -331,6 +330,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val targetMode = state.streamMode
         val resumePos = playerController.exoPlayer.currentPosition.coerceAtLeast(0L)
 
+        playMediaJob?.cancel()
+        playMediaJob = null
         streamRefreshJob?.cancel()
         streamRefreshJob = viewModelScope.launch {
             ytDlpRepo.invalidateStreamCache(current.url)
@@ -768,6 +769,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (startPositionMs == null && savePreviousPosition) {
             saveCurrentResumePosition()
         }
+        playMediaJob?.cancel()
+        playMediaJob = null
         streamRefreshJob?.cancel()
         streamRefreshJob = null
 
@@ -813,7 +816,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        viewModelScope.launch {
+        playMediaJob = viewModelScope.launch {
             try {
                 val streams = ytDlpRepo.resolveMediaStreams(item.url)
                 if (_uiState.value.currentMedia?.url != item.url) return@launch
@@ -838,12 +841,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     startPositionMs = effectiveStartPositionMs
                 )
                 playerController.setPlaybackSpeed(_uiState.value.playbackExtras.playbackSpeed)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isResolvingStream = false,
-                        streamError = "Nelze načíst stream: ${e.localizedMessage ?: "Chyba"}"
-                    )
+                if (_uiState.value.currentMedia?.url == item.url) {
+                    _uiState.update {
+                        it.copy(
+                            isResolvingStream = false,
+                            streamError = "Nelze načíst stream: ${e.localizedMessage ?: "Chyba"}"
+                        )
+                    }
                 }
             }
         }
@@ -1521,7 +1528,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Local Library ---
     fun refreshLibrary() {
-        viewModelScope.launch {
+        refreshLibraryJob?.cancel()
+        refreshLibraryJob = viewModelScope.launch {
             _uiState.update { it.copy(isScanningDeviceMedia = true) }
             val downloadedFiles = ytDlpRepo.listLibraryFiles()
             val deviceScan = localMediaRepo.scanDeviceMedia()
@@ -1675,7 +1683,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onPickedPlaylistFile(uri: Uri) {
         viewModelScope.launch {
-            val state = _uiState.value
+            var state = _uiState.value
+            if (state.deviceMediaFiles.isEmpty() && state.libraryFiles.isEmpty()) {
+                refreshLibraryJob?.cancel()
+                val downloadedFiles = ytDlpRepo.listLibraryFiles()
+                val deviceScan = localMediaRepo.scanDeviceMedia()
+                val savedUris = persistenceRepo.loadSavedFolderUris()
+                val safFolders = savedUris.mapNotNull { uriStr ->
+                    runCatching { localMediaRepo.scanDocumentTreeFolder(Uri.parse(uriStr)) }.getOrNull()
+                }
+                _uiState.update {
+                    it.copy(
+                        libraryFiles = downloadedFiles,
+                        deviceMediaFiles = deviceScan.files,
+                        deviceFolders = deviceScan.folders,
+                        savedSafFolders = safFolders,
+                        isScanningDeviceMedia = false
+                    )
+                }
+                state = _uiState.value
+            }
             val knownFiles = (state.deviceMediaFiles + state.libraryFiles + state.savedSafFolders.flatMap { it.items })
                 .distinctBy { it.path }
             val parsed = localMediaRepo.parsePlaylistFile(uri, knownFiles)
@@ -1714,10 +1741,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openExternalMediaUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        if (uris.size == 1 && localMediaRepo.isPlaylistUri(uris.first())) {
-            onPickedPlaylistFile(uris.first())
-        } else {
-            onPickedLocalFiles(uris)
+        viewModelScope.launch {
+            val isPlaylist = uris.size == 1 && withContext(Dispatchers.IO) {
+                localMediaRepo.isPlaylistUri(uris.first())
+            }
+            if (isPlaylist) {
+                onPickedPlaylistFile(uris.first())
+            } else {
+                onPickedLocalFiles(uris)
+            }
         }
     }
 
@@ -1857,27 +1889,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         showTransientBanner("Playlist '${playlist.name}': přidáno do fronty (${toAdd.size})")
     }
 
-    fun shareLocalFile(file: LocalMediaFile) {
-        val ctx = getApplication<Application>()
-        val f = File(file.path)
-        if (!f.exists()) return
-        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = if (file.isAudio) "audio/*" else "video/*"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        val chooser = Intent.createChooser(intent, "Sdílet soubor").apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        ctx.startActivity(chooser)
-    }
-
     fun deleteLocalFile(file: LocalMediaFile) {
         viewModelScope.launch {
-            ytDlpRepo.deleteLibraryFile(file.path)
-            resumePositionStore.clearPosition("local:${file.path}")
-            refreshLibrary()
+            val current = _uiState.value.currentMedia
+            if (current != null && current.isLocal && current.localPath == file.path) {
+                playerController.exoPlayer.stop()
+                playerController.exoPlayer.clearMediaItems()
+                _uiState.update {
+                    it.copy(
+                        currentMedia = null,
+                        isPlaying = false,
+                        currentPositionMs = 0L,
+                        totalDurationMs = 0L
+                    )
+                }
+            }
+            val deleted = ytDlpRepo.deleteLibraryFile(file.path)
+            if (deleted) {
+                resumePositionStore.clearPosition("local:${file.path}")
+                refreshLibrary()
+                showTransientBanner("Soubor '${file.name}' byl smazán.")
+            } else {
+                showTransientBanner("Nepodařilo se smazat soubor '${file.name}'.")
+            }
         }
     }
 
@@ -2002,6 +2036,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoBannerJob = null
         streamRefreshJob?.cancel()
         streamRefreshJob = null
+        playMediaJob?.cancel()
+        playMediaJob = null
+        refreshLibraryJob?.cancel()
+        refreshLibraryJob = null
         shareResolveJob?.cancel()
         shareResolveJob = null
 
@@ -2043,6 +2081,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         searchJob?.cancel()
         autoBannerJob?.cancel()
         streamRefreshJob?.cancel()
+        playMediaJob?.cancel()
+        refreshLibraryJob?.cancel()
         shareResolveJob?.cancel()
         localFfmpegProcessor.cancelAll()
         voiceSearchController?.destroy()

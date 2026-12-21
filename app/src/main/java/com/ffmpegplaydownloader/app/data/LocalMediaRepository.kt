@@ -336,7 +336,7 @@ class LocalMediaRepository(private val context: Context) {
             )
         }
 
-        val knownByName = knownFiles.associateBy { it.name.lowercase(Locale.ROOT) }
+        val knownByName = knownFiles.groupBy { it.name.lowercase(Locale.ROOT) }
         val isPls = displayName.endsWith(".pls", ignoreCase = true) ||
             rawText.lineSequence().any { it.trim().equals("[playlist]", ignoreCase = true) }
 
@@ -397,9 +397,15 @@ class LocalMediaRepository(private val context: Context) {
                 }
 
                 else -> {
-                    val normalizedPath = loc.removePrefix("file://")
-                    val directFile = File(normalizedPath)
-                    if (directFile.exists() && directFile.isFile) {
+                    val rawPath = if (loc.startsWith("file://", ignoreCase = true)) {
+                        runCatching { Uri.parse(loc).path }.getOrNull().orEmpty().ifBlank { loc.removePrefix("file://") }
+                    } else {
+                        loc
+                    }
+                    val normalizedPath = runCatching { Uri.decode(rawPath) }.getOrElse { rawPath }
+                    val directFile = File(normalizedPath).takeIf { it.exists() && it.isFile }
+                        ?: if (rawPath != normalizedPath) File(rawPath).takeIf { it.exists() && it.isFile } else null
+                    if (directFile != null) {
                         val extLower = directFile.extension.lowercase(Locale.ROOT)
                         val isAudio = extLower in LOCAL_AUDIO_EXTENSIONS
                         resolvedItems.add(
@@ -418,11 +424,16 @@ class LocalMediaRepository(private val context: Context) {
                             )
                         )
                     } else {
-                        val fileName = normalizedPath
-                            .substringAfterLast('/')
-                            .substringAfterLast('\\')
-                            .lowercase(Locale.ROOT)
-                        val matched = knownByName[fileName]
+                        val pathParts = normalizedPath
+                            .replace('\\', '/')
+                            .split('/')
+                            .filter { it.isNotBlank() }
+                        val fileName = pathParts.lastOrNull().orEmpty().lowercase(Locale.ROOT)
+                        val parentFolder = if (pathParts.size >= 2) pathParts[pathParts.size - 2].trim() else ""
+                        val candidates = knownByName[fileName]
+                        val matched = candidates?.firstOrNull {
+                            parentFolder.isNotBlank() && it.folderName.equals(parentFolder, ignoreCase = true)
+                        } ?: candidates?.firstOrNull()
                         if (matched != null) {
                             val item = matched.toMediaItem()
                             resolvedItems.add(
@@ -449,86 +460,6 @@ class LocalMediaRepository(private val context: Context) {
         val (displayName, _) = queryOpenableMeta(uri)
         val checkName = displayName.ifBlank { uri.lastPathSegment.orEmpty() }.lowercase(Locale.ROOT)
         return checkName.endsWith(".m3u") || checkName.endsWith(".m3u8") || checkName.endsWith(".pls")
-    }
-
-    private data class RawPlaylistEntry(
-        val location: String,
-        val title: String,
-        val durationSec: Long
-    )
-
-    private fun parseM3uEntries(rawText: String): List<RawPlaylistEntry> {
-        val result = mutableListOf<RawPlaylistEntry>()
-        var pendingTitle = ""
-        var pendingDuration = 0L
-
-        for (rawLine in rawText.lineSequence()) {
-            val line = rawLine.trim().trimStart('\uFEFF')
-            if (line.isEmpty()) continue
-            if (line.startsWith("#EXTINF:", ignoreCase = true)) {
-                val meta = line.substringAfter(':', "")
-                val commaIdx = meta.indexOf(',')
-                if (commaIdx >= 0) {
-                    val durStr = meta.substring(0, commaIdx).trim().substringBefore(' ')
-                    pendingDuration = durStr.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-                    pendingTitle = meta.substring(commaIdx + 1).trim()
-                } else {
-                    pendingTitle = ""
-                    pendingDuration = 0L
-                }
-            } else if (line.startsWith("#")) {
-                continue
-            } else {
-                result.add(
-                    RawPlaylistEntry(
-                        location = line,
-                        title = pendingTitle,
-                        durationSec = pendingDuration
-                    )
-                )
-                pendingTitle = ""
-                pendingDuration = 0L
-            }
-        }
-        return result
-    }
-
-    private fun parsePlsEntries(rawText: String): List<RawPlaylistEntry> {
-        val files = LinkedHashMap<String, String>()
-        val titles = HashMap<String, String>()
-        val lengths = HashMap<String, Long>()
-
-        for (rawLine in rawText.lineSequence()) {
-            val line = rawLine.trim()
-            if (line.isEmpty() || line.startsWith("[") || line.startsWith(";")) continue
-            val eqIdx = line.indexOf('=')
-            if (eqIdx <= 0) continue
-            val key = line.substring(0, eqIdx).trim()
-            val value = line.substring(eqIdx + 1).trim()
-            when {
-                key.startsWith("File", ignoreCase = true) -> {
-                    val idx = key.substring(4)
-                    files[idx] = value
-                }
-                key.startsWith("Title", ignoreCase = true) -> {
-                    val idx = key.substring(5)
-                    titles[idx] = value
-                }
-                key.startsWith("Length", ignoreCase = true) -> {
-                    val idx = key.substring(6)
-                    val sec = value.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-                    lengths[idx] = sec
-                }
-            }
-        }
-
-        return files.entries.map { (idx, loc) ->
-            RawPlaylistEntry(
-                location = loc,
-                title = titles[idx].orEmpty(),
-                durationSec = lengths[idx] ?: 0L
-            )
-        }
     }
 
     private fun queryOpenableMeta(uri: Uri): Pair<String, Long> {
@@ -574,34 +505,6 @@ class LocalMediaRepository(private val context: Context) {
         }
     }
 
-    private fun compareNatural(a: String, b: String): Int {
-        var ia = 0
-        var ib = 0
-        while (ia < a.length && ib < b.length) {
-            val ca = a[ia]
-            val cb = b[ib]
-            if (ca.isDigit() && cb.isDigit()) {
-                val startA = ia
-                while (ia < a.length && a[ia].isDigit()) ia++
-                val startB = ib
-                while (ib < b.length && b[ib].isDigit()) ib++
-                val numA = a.substring(startA, ia).trimStart('0')
-                val numB = b.substring(startB, ib).trimStart('0')
-                if (numA.length != numB.length) return numA.length.compareTo(numB.length)
-                val cmp = numA.compareTo(numB)
-                if (cmp != 0) return cmp
-                val lenDiff = (ia - startA).compareTo(ib - startB)
-                if (lenDiff != 0) return lenDiff
-            } else {
-                val cmp = ca.lowercaseChar().compareTo(cb.lowercaseChar())
-                if (cmp != 0) return cmp
-                ia++
-                ib++
-            }
-        }
-        return (a.length - ia).compareTo(b.length - ib)
-    }
-
     companion object {
         private const val MAX_TREE_DEPTH = 8
         private const val MAX_TREE_FILES = 2000
@@ -612,5 +515,113 @@ class LocalMediaRepository(private val context: Context) {
             "application/x-mpegurl",
             "audio/x-scpls"
         )
+
+        internal data class RawPlaylistEntry(
+            val location: String,
+            val title: String,
+            val durationSec: Long
+        )
+
+        internal fun parseM3uEntries(rawText: String): List<RawPlaylistEntry> {
+            val result = mutableListOf<RawPlaylistEntry>()
+            var pendingTitle = ""
+            var pendingDuration = 0L
+
+            for (rawLine in rawText.lineSequence()) {
+                val line = rawLine.trim().trimStart('\uFEFF')
+                if (line.isEmpty()) continue
+                if (line.startsWith("#EXTINF:", ignoreCase = true)) {
+                    val meta = line.substringAfter(':', "")
+                    val commaIdx = meta.indexOf(',')
+                    if (commaIdx >= 0) {
+                        val durStr = meta.substring(0, commaIdx).trim().substringBefore(' ')
+                        pendingDuration = durStr.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                        pendingTitle = meta.substring(commaIdx + 1).trim()
+                    } else {
+                        pendingTitle = ""
+                        pendingDuration = 0L
+                    }
+                } else if (line.startsWith("#")) {
+                    continue
+                } else {
+                    result.add(
+                        RawPlaylistEntry(
+                            location = line,
+                            title = pendingTitle,
+                            durationSec = pendingDuration
+                        )
+                    )
+                    pendingTitle = ""
+                    pendingDuration = 0L
+                }
+            }
+            return result
+        }
+
+        internal fun parsePlsEntries(rawText: String): List<RawPlaylistEntry> {
+            val files = LinkedHashMap<String, String>()
+            val titles = HashMap<String, String>()
+            val lengths = HashMap<String, Long>()
+
+            for (rawLine in rawText.lineSequence()) {
+                val line = rawLine.trim()
+                if (line.isEmpty() || line.startsWith("[") || line.startsWith(";")) continue
+                val eqIdx = line.indexOf('=')
+                if (eqIdx <= 0) continue
+                val key = line.substring(0, eqIdx).trim()
+                val value = line.substring(eqIdx + 1).trim()
+                when {
+                    key.startsWith("File", ignoreCase = true) -> {
+                        val idx = key.substring(4)
+                        files[idx] = value
+                    }
+                    key.startsWith("Title", ignoreCase = true) -> {
+                        val idx = key.substring(5)
+                        titles[idx] = value
+                    }
+                    key.startsWith("Length", ignoreCase = true) -> {
+                        val idx = key.substring(6)
+                        val sec = value.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                        lengths[idx] = sec
+                    }
+                }
+            }
+
+            return files.entries.map { (idx, loc) ->
+                RawPlaylistEntry(
+                    location = loc,
+                    title = titles[idx].orEmpty(),
+                    durationSec = lengths[idx] ?: 0L
+                )
+            }
+        }
+
+        internal fun compareNatural(a: String, b: String): Int {
+            var ia = 0
+            var ib = 0
+            while (ia < a.length && ib < b.length) {
+                val ca = a[ia]
+                val cb = b[ib]
+                if (ca.isDigit() && cb.isDigit()) {
+                    val startA = ia
+                    while (ia < a.length && a[ia].isDigit()) ia++
+                    val startB = ib
+                    while (ib < b.length && b[ib].isDigit()) ib++
+                    val numA = a.substring(startA, ia).trimStart('0')
+                    val numB = b.substring(startB, ib).trimStart('0')
+                    if (numA.length != numB.length) return numA.length.compareTo(numB.length)
+                    val cmp = numA.compareTo(numB)
+                    if (cmp != 0) return cmp
+                    val lenDiff = (ia - startA).compareTo(ib - startB)
+                    if (lenDiff != 0) return lenDiff
+                } else {
+                    val cmp = ca.lowercaseChar().compareTo(cb.lowercaseChar())
+                    if (cmp != 0) return cmp
+                    ia++
+                    ib++
+                }
+            }
+            return (a.length - ia).compareTo(b.length - ib)
+        }
     }
 }

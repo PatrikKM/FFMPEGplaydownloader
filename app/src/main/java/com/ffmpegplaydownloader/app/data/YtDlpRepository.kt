@@ -6,6 +6,7 @@ import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import com.ffmpegplaydownloader.app.model.DownloadFormat
+import com.ffmpegplaydownloader.app.model.LOCAL_AUDIO_EXTENSIONS
 import com.ffmpegplaydownloader.app.model.LocalMediaFile
 import com.ffmpegplaydownloader.app.model.MediaItem
 import com.ffmpegplaydownloader.app.model.MediaPlatform
@@ -1164,7 +1165,6 @@ class YtDlpRepository(
     suspend fun listLibraryFiles(): List<LocalMediaFile> = withContext(Dispatchers.IO) {
         val dir = getDownloadsDirectory()
         val files = dir.listFiles() ?: return@withContext emptyList()
-        val audioExts = setOf("mp3", "flac", "wav", "m4a", "opus", "ogg", "aac")
 
         files
             .filter {
@@ -1182,7 +1182,7 @@ class YtDlpRepository(
                     sizeBytes = file.length(),
                     lastModified = file.lastModified(),
                     ext = ext.uppercase(),
-                    isAudio = ext in audioExts
+                    isAudio = ext in LOCAL_AUDIO_EXTENSIONS
                 )
             }
     }

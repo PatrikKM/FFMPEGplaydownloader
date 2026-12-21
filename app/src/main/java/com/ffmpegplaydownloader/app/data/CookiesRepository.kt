@@ -129,90 +129,6 @@ class CookiesRepository(private val context: Context) {
         }
     }
 
-    private data class ParsedCookies(
-        val contentToWrite: String,
-        val entryCount: Int
-    )
-
-    private fun parseAndValidateNetscapeCookies(text: String): Result<ParsedCookies> {
-        val lines = text.lines()
-        var hasNetscapeHeader = false
-        var validCookieCount = 0
-        val outputLines = mutableListOf<String>()
-
-        for (rawLine in lines) {
-            val trimmed = rawLine.trim()
-            if (trimmed.isEmpty()) {
-                continue
-            }
-
-            val isHttpOnly = trimmed.startsWith(HTTP_ONLY_PREFIX, ignoreCase = true)
-            if (trimmed.startsWith("#") && !isHttpOnly) {
-                if (trimmed.equals("# Netscape HTTP Cookie File", ignoreCase = true) ||
-                    trimmed.equals("# HTTP Cookie File", ignoreCase = true)
-                ) {
-                    hasNetscapeHeader = true
-                }
-                outputLines.add(trimmed)
-                continue
-            }
-
-            val effectiveLine = if (isHttpOnly) {
-                trimmed.substring(HTTP_ONLY_PREFIX.length)
-            } else {
-                rawLine
-            }
-
-            val columns = effectiveLine.split('\t')
-            if (columns.size != 7) {
-                continue
-            }
-
-            val domain = columns[0].trim()
-            val includeSubdomains = columns[1].trim()
-            val path = columns[2].trim()
-            val secure = columns[3].trim()
-            val expiry = columns[4].trim()
-            val name = columns[5].trim()
-
-            val validFlags =
-                (includeSubdomains.equals("TRUE", ignoreCase = true) ||
-                    includeSubdomains.equals("FALSE", ignoreCase = true)) &&
-                    (secure.equals("TRUE", ignoreCase = true) ||
-                        secure.equals("FALSE", ignoreCase = true))
-            val validExpiry = expiry.toLongOrNull() != null ||
-                expiry.toDoubleOrNull()?.let { !it.isNaN() && !it.isInfinite() && it >= 0.0 } == true
-
-            if (domain.isNotEmpty() && path.isNotEmpty() && validFlags && validExpiry && name.isNotEmpty()) {
-                validCookieCount++
-                outputLines.add(
-                    if (isHttpOnly) "$HTTP_ONLY_PREFIX$effectiveLine" else rawLine
-                )
-            }
-        }
-
-        if (validCookieCount == 0) {
-            val msg = if (hasNetscapeHeader) {
-                "Soubor cookies.txt má hlavičku, ale neobsahuje žádné platné záznamy cookies (7 sloupců oddělených tabulátorem)."
-            } else {
-                "Neplatný formát souboru. Vyberte prosím textový soubor ve formátu Netscape cookies.txt (7 sloupců oddělených tabulátorem)."
-            }
-            return Result.failure(IllegalArgumentException(msg))
-        }
-
-        val finalContent = buildString {
-            if (!hasNetscapeHeader) {
-                append("# Netscape HTTP Cookie File\n")
-            }
-            outputLines.forEach { line ->
-                append(line)
-                append('\n')
-            }
-        }
-
-        return Result.success(ParsedCookies(contentToWrite = finalContent, entryCount = validCookieCount))
-    }
-
     private fun resolveDisplayName(uri: Uri): String {
         val queried = runCatching {
             context.contentResolver.query(
@@ -279,5 +195,89 @@ class CookiesRepository(private val context: Context) {
         private const val DEFAULT_DISPLAY_NAME = "cookies.txt"
         private const val HTTP_ONLY_PREFIX = "#HttpOnly_"
         private const val MAX_COOKIE_FILE_BYTES = 5 * 1024 * 1024
+
+        internal data class ParsedCookies(
+            val contentToWrite: String,
+            val entryCount: Int
+        )
+
+        internal fun parseAndValidateNetscapeCookies(text: String): Result<ParsedCookies> {
+            val lines = text.lines()
+            var hasNetscapeHeader = false
+            var validCookieCount = 0
+            val outputLines = mutableListOf<String>()
+
+            for (rawLine in lines) {
+                val trimmed = rawLine.trim()
+                if (trimmed.isEmpty()) {
+                    continue
+                }
+
+                val isHttpOnly = trimmed.startsWith(HTTP_ONLY_PREFIX, ignoreCase = true)
+                if (trimmed.startsWith("#") && !isHttpOnly) {
+                    if (trimmed.equals("# Netscape HTTP Cookie File", ignoreCase = true) ||
+                        trimmed.equals("# HTTP Cookie File", ignoreCase = true)
+                    ) {
+                        hasNetscapeHeader = true
+                    }
+                    outputLines.add(trimmed)
+                    continue
+                }
+
+                val effectiveLine = if (isHttpOnly) {
+                    trimmed.substring(HTTP_ONLY_PREFIX.length)
+                } else {
+                    rawLine
+                }
+
+                val columns = effectiveLine.split('\t')
+                if (columns.size != 7) {
+                    continue
+                }
+
+                val domain = columns[0].trim()
+                val includeSubdomains = columns[1].trim()
+                val path = columns[2].trim()
+                val secure = columns[3].trim()
+                val expiry = columns[4].trim()
+                val name = columns[5].trim()
+
+                val validFlags =
+                    (includeSubdomains.equals("TRUE", ignoreCase = true) ||
+                        includeSubdomains.equals("FALSE", ignoreCase = true)) &&
+                        (secure.equals("TRUE", ignoreCase = true) ||
+                            secure.equals("FALSE", ignoreCase = true))
+                val validExpiry = expiry.toLongOrNull() != null ||
+                    expiry.toDoubleOrNull()?.let { !it.isNaN() && !it.isInfinite() && it >= 0.0 } == true
+
+                if (domain.isNotEmpty() && path.isNotEmpty() && validFlags && validExpiry && name.isNotEmpty()) {
+                    validCookieCount++
+                    outputLines.add(
+                        if (isHttpOnly) "$HTTP_ONLY_PREFIX$effectiveLine" else rawLine
+                    )
+                }
+            }
+
+            if (validCookieCount == 0) {
+                val msg = if (hasNetscapeHeader) {
+                    "Soubor cookies.txt má hlavičku, ale neobsahuje žádné platné záznamy cookies (7 sloupců oddělených tabulátorem)."
+                } else {
+                    "Neplatný formát souboru. Vyberte prosím textový soubor ve formátu Netscape cookies.txt (7 sloupců oddělených tabulátorem)."
+                }
+                return Result.failure(IllegalArgumentException(msg))
+            }
+
+            val finalContent = buildString {
+                if (!hasNetscapeHeader) {
+                    append("# Netscape HTTP Cookie File\n")
+                }
+                outputLines.forEach { line ->
+                    append(line)
+                    append('\n')
+                }
+            }
+
+            return Result.success(ParsedCookies(contentToWrite = finalContent, entryCount = validCookieCount))
+        }
     }
 }

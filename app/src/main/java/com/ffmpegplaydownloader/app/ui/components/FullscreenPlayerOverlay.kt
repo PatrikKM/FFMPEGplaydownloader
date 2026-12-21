@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
@@ -85,6 +86,7 @@ import coil.compose.AsyncImage
 import com.ffmpegplaydownloader.app.data.YtDlpRepository
 import com.ffmpegplaydownloader.app.model.MediaPlatform
 import com.ffmpegplaydownloader.app.model.StreamMode
+import com.ffmpegplaydownloader.app.model.isLocalAudio
 import com.ffmpegplaydownloader.app.ui.theme.AppTheme
 import com.ffmpegplaydownloader.app.viewmodel.MainUiState
 import kotlinx.coroutines.delay
@@ -207,8 +209,9 @@ fun FullscreenPlayerOverlay(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Landscape music/audio stage when in AUDIO_ONLY mode
-        if (current != null && state.streamMode == StreamMode.AUDIO_ONLY && !current.isLocal) {
+        // Landscape music/audio stage when in AUDIO_ONLY mode or playing local audio
+        if (current != null && ((state.streamMode == StreamMode.AUDIO_ONLY && !current.isLocal) || current.isLocalAudio())) {
+            val stagePlatform = if (current.isLocal) MediaPlatform.LOCAL else current.platform
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -234,14 +237,34 @@ fun FullscreenPlayerOverlay(
                                 .clip(RoundedCornerShape(16.dp))
                                 .border(
                                     2.dp,
-                                    platformAccentColor(current.platform).copy(alpha = 0.75f),
+                                    platformAccentColor(stagePlatform).copy(alpha = 0.75f),
                                     RoundedCornerShape(16.dp)
                                 )
                         )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(120.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .border(
+                                    2.dp,
+                                    platformAccentColor(stagePlatform).copy(alpha = 0.75f),
+                                    RoundedCornerShape(16.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Headphones,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(56.dp)
+                            )
+                        }
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PlatformBadge(
-                            platform = current.platform,
+                            platform = stagePlatform,
                             extractor = current.extractor,
                             contentKind = current.contentKind.ifBlank { "Audio" },
                             solid = true

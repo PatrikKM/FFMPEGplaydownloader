@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="user_cookies.txt" />
+        <exclude domain="file" path="cookies_config.json" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="user_cookies.txt" />
+        <exclude domain="file" path="cookies_config.json" />
+    </device-transfer>
+</data-extraction-rules>

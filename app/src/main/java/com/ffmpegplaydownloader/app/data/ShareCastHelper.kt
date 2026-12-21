@@ -45,14 +45,14 @@ object ShareCastHelper {
     fun shareLocalFile(context: Context, filePath: String, isAudio: Boolean): Boolean {
         if (filePath.isBlank()) return false
         return try {
+            val trimmed = filePath.trim()
             val uri: Uri
             val subjectTitle: String
-            if (filePath.startsWith("content://", ignoreCase = true)) {
-                uri = Uri.parse(filePath)
+            if (trimmed.startsWith("content://", ignoreCase = true)) {
+                uri = Uri.parse(trimmed)
                 subjectTitle = uri.lastPathSegment?.substringAfterLast('/') ?: "Médium"
             } else {
-                val file = File(filePath)
-                if (!file.exists() || !file.isFile) return false
+                val file = resolveLocalFileIfAny(trimmed) ?: return false
                 uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                 subjectTitle = file.nameWithoutExtension
             }
